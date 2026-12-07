@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.14.0</title>
+    <title>RMC Field Service - v3.15.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.14.0</span>
+        <span class="version-badge">Version del Software: v3.15.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -6920,7 +6920,8 @@
                     notificacion_fin_fecha_planificada: row.notificacion_fin_fecha_planificada || "",
                     adjuntos_requeridos: row.adjuntos_requeridos ? JSON.parse(JSON.stringify(row.adjuntos_requeridos)) : [],
                     origen: row.origen || "VENTA",
-                    lineas_toma: row.lineas_toma ? JSON.parse(JSON.stringify(row.lineas_toma)) : []
+                    lineas_toma: row.lineas_toma ? JSON.parse(JSON.stringify(row.lineas_toma)) : [],
+                    documentos: row.documentos ? JSON.parse(JSON.stringify(row.documentos)) : {}
                 };
             } else {
                 obras[row.id_ot].tipo_personal = row.tipo_personal || obras[row.id_ot].tipo_personal || "";
@@ -7091,7 +7092,8 @@
             notificacion_inicio_fecha_planificada: obra.notificacion_inicio_fecha_planificada || "",
             notificacion_fin_fecha_planificada: obra.notificacion_fin_fecha_planificada || "",
             origen: obra.origen || "VENTA",
-            lineas_toma: JSON.parse(JSON.stringify(obra.lineas_toma || []))
+            lineas_toma: JSON.parse(JSON.stringify(obra.lineas_toma || [])),
+            documentos: JSON.parse(JSON.stringify(obra.documentos || {}))
         };
         if(!obra.pedidos || obra.pedidos.length === 0) {
             dataset.push({
@@ -8410,7 +8412,7 @@
                     ${m.pedido ? '<span style="font-size:0.65rem; color:var(--muted);">pedido</span>' : `<button class="danger-btn" style="padding:0 4px; font-size:0.6rem;" onclick="delMaterialToma('${id}','${l.id}','${m.id}')">x</button>`}</div>`).join('')}
                 <button style="padding:1px 6px; font-size:0.68rem; margin:3px 0 0 8px;" onclick="addMaterialToma('${id}','${l.id}')">+ Material</button>
             </div>`).join('') : '<span style="font-size:0.72rem; color:var(--text-muted); font-style:italic;">Sin lineas</span>';
-        return `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
+        return documentosTomaHtml(obra) + `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
             <div style="display:flex; gap:6px; align-items:center; margin-bottom:5px;">
                 <span style="font-size:0.75rem; font-weight:bold; color:var(--muted); text-transform:uppercase;">Origen</span>
                 <select onchange="cambiarOrigenObra('${id}', this.value)" style="padding:2px; font-size:0.75rem; width:auto;">
@@ -8422,6 +8424,76 @@
                 <b style="color:var(--warn);">&#9888; ${pend.length} material(es) sin pedir</b>
                 <div style="display:flex; gap:4px; margin-top:4px;"><select id="mp-prov-${id}" style="padding:3px; font-size:0.72rem; flex:1;">${provs}</select>
                 <button class="action-btn" style="padding:3px 8px; font-size:0.72rem;" onclick="generarPedidoDesdeMateriales('${id}')">Generar pedido con los marcados</button></div></div>` : ''}
+        </div>`;
+    }
+
+    // =====================================================================
+    // v3.15 - Documentos de la toma de datos en Google Drive (via Edge Function "drive-files")
+    // =====================================================================
+    const DRIVE_DOCS = [
+        { k: 'toma_datos', t: 'Toma de datos / ficha tecnica' },
+        { k: 'inspeccion_periodica', t: 'Inspeccion periodica (si la hay)' },
+        { k: 'presupuesto', t: 'Presupuesto aceptado' }
+    ];
+    const DRIVE_MAX_MB = 20;
+    async function driveFetch(body, comoJson) {
+        const { data } = await SYNC.sb.auth.getSession();
+        const h = { Authorization: 'Bearer ' + (data.session ? data.session.access_token : ''), apikey: SUPABASE_ANON_KEY };
+        if (comoJson) { h['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
+        return fetch(`${SUPABASE_URL}/functions/v1/drive-files`, { method: 'POST', headers: h, body });
+    }
+    async function driveError(res) {
+        try { const j = await res.json(); return j.error || ('Error ' + res.status); } catch (e) { return 'Error ' + res.status + ' (¿esta desplegada la funcion drive-files?)'; }
+    }
+    async function subirDocumentoDrive(id_ot, slot, input) {
+        const file = input.files && input.files[0]; if (!file) return;
+        if (!USE_SUPABASE) { alert('La subida a Drive solo esta disponible en modo multiusuario.'); input.value = ''; return; }
+        if (!(userCanEdit('kanban') || userCanEdit('materiales'))) { alert('No tiene permiso para modificar esta ficha.'); input.value = ''; return; }
+        if (file.size > DRIVE_MAX_MB * 1024 * 1024) { alert(`El archivo supera ${DRIVE_MAX_MB} MB.`); input.value = ''; return; }
+        const previo = ((mapDatasetToObras()[id_ot] || {}).documentos || {})[slot];
+        if (previo && !confirm(`Ya hay un documento (${previo.nombre}). ¿Sustituirlo? El anterior seguira en Drive.`)) { input.value = ''; return; }
+        avisoSync('Subiendo a Drive...');
+        try {
+            const fd = new FormData(); fd.append('id_ot', id_ot); fd.append('slot', slot); fd.append('file', file);
+            const res = await driveFetch(fd, false);
+            if (!res.ok) { alert('No se pudo subir: ' + await driveError(res)); return; }
+            const j = await res.json();
+            editarObraToma(id_ot, o => {
+                o.documentos = o.documentos || {};
+                o.documentos[slot] = { file_id: j.file_id, nombre: file.name.replace(/[<>]/g, ''), mime: j.mime || file.type, size: j.size, link: j.link || '',
+                    fecha: new Date().toISOString().slice(0, 16).replace('T', ' '), usuario: currentUser.email };
+            });
+            avisoSync('Documento subido a Drive.');
+        } catch (e) { alert('No se pudo subir: ' + e.message); }
+        finally { input.value = ''; }
+    }
+    async function abrirDocumentoDrive(id_ot, slot) {
+        const d = ((mapDatasetToObras()[id_ot] || {}).documentos || {})[slot]; if (!d) return;
+        const w = window.open('', '_blank');
+        try {
+            const res = await driveFetch({ action: 'download', id_ot, file_id: d.file_id }, true);
+            if (!res.ok) { if (w) w.close(); alert('No se pudo abrir: ' + await driveError(res)); return; }
+            const url = URL.createObjectURL(await res.blob());
+            if (w) w.location = url; else window.location = url;
+            setTimeout(() => URL.revokeObjectURL(url), 120000);
+        } catch (e) { if (w) w.close(); alert('No se pudo abrir: ' + e.message); }
+    }
+    function quitarDocumentoDrive(id_ot, slot) {
+        if (!confirm('¿Quitar el enlace de la ficha? El archivo seguira guardado en Drive.')) return;
+        editarObraToma(id_ot, o => { if (o.documentos) delete o.documentos[slot]; });
+    }
+    function documentosTomaHtml(obra) {
+        const id = obra.id_ot, docs = obra.documentos || {};
+        return `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
+            <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:5px; text-transform:uppercase;">&#128193; Documentos (Google Drive)</div>
+            ${USE_SUPABASE ? DRIVE_DOCS.map(x => { const d = docs[x.k]; return `
+            <div style="background:var(--panel2); border-radius:4px; padding:4px 6px; margin-bottom:4px; font-size:0.75rem;">
+                <div style="font-weight:bold;">${x.t}</div>
+                ${d ? `<div>${escH(d.nombre)} <span style="color:var(--text-muted); font-size:0.65rem;">${escH(d.fecha)} · ${escH(d.usuario)}</span></div>
+                    <div style="display:flex; gap:4px; margin-top:3px;"><button class="action-btn" style="padding:2px 8px; font-size:0.7rem;" onclick="abrirDocumentoDrive('${id}','${x.k}')">Abrir</button>
+                    <button class="danger-btn" style="padding:2px 6px; font-size:0.65rem;" onclick="quitarDocumentoDrive('${id}','${x.k}')">Quitar</button></div>` : '<div style="color:var(--text-muted); font-style:italic; font-size:0.7rem;">Sin documento</div>'}
+                <input type="file" style="font-size:0.7rem; margin-top:3px; max-width:100%;" onchange="subirDocumentoDrive('${id}','${x.k}',this)">
+            </div>`; }).join('') : '<span style="font-size:0.72rem; color:var(--text-muted);">Disponible en modo multiusuario.</span>'}
         </div>`;
     }
 
