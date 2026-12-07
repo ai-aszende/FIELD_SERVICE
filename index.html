@@ -3,10 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.12.0</title>
+    <title>RMC Field Service - v3.14.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script>
         // Tema: oscuro por defecto; se recuerda la eleccion (oscuro / claro / automatico).
         (function(){ var t = 'dark'; try { t = localStorage.getItem('rmc-theme') || 'dark'; } catch(e) {}
@@ -265,6 +266,15 @@
         }
         @media(min-width: 576px) { .backup-btn { flex: none; } }
         .backup-btn:hover { background: #2c3e50; }
+
+        /* ===== Menu "Datos" (importar / exportar / copia de seguridad) ===== */
+        .datos-menu { position: relative; }
+        .datos-dropdown { position: absolute; right: 0; top: calc(100% + 6px); min-width: 250px; max-width: calc(100vw - 24px);
+            background: var(--pop); border: 1px solid var(--line2); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; z-index: 1000; }
+        .datos-dropdown button { display: block; width: 100%; margin: 0; text-align: left; background: transparent; color: var(--text);
+            border: 0; box-shadow: none; transform: none; padding: 10px 12px; border-radius: 8px; font-size: .85rem; font-weight: 500; cursor: pointer; }
+        .datos-dropdown button:hover, .datos-dropdown button:focus-visible { background: var(--hover); outline: none; }
+        .datos-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 
         .tabs {
             display: flex;
@@ -1466,16 +1476,19 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.12.0</span>
+        <span class="version-badge">Version del Software: v3.14.0</span>
     </div>
     <div class="header-actions">
-        <select id="export-format-selector" style="padding: 5px; font-weight: bold; width: auto;">
-            <option value="csv">Formato CSV (.csv)</option>
-            <option value="json">Formato JSON (.json)</option>
-        </select>
-        <button class="backup-btn" onclick="ejecutarExportacion()">Exportar Backup</button>
-        <button class="backup-btn" onclick="document.getElementById('import-file').click()">Importar Backup</button>
-        <input type="file" id="import-file" accept=".csv,.json" style="display:none;" onchange="ejecutarImportacion(event)">
+<div class="datos-menu" id="datos-menu" style="display:none;">
+            <button class="secondary-btn" id="datos-menu-btn" aria-haspopup="menu" aria-expanded="false" onclick="toggleMenuDatos(event)">Datos &#9662;</button>
+            <div class="datos-dropdown" id="datos-dropdown" role="menu" style="display:none;">
+                <button role="menuitem" id="datos-item-importar" onclick="menuDatosImportar()">Importar (Excel / JSON)...</button>
+                <div class="datos-sep" id="datos-sep"></div>
+                <button role="menuitem" onclick="menuDatosExportarExcel()">Exportar Excel (3 hojas)</button>
+                <button role="menuitem" id="datos-item-backup" onclick="menuDatosBackupJson()">Copia de seguridad JSON</button>
+            </div>
+        </div>
+        <input type="file" id="import-file" accept=".xlsx,.xls,.json,.csv" style="display:none;" onchange="ejecutarImportacion(event)">
         <div class="role-badge" id="user-role-badge">Jefe de Obra (Acceso Total)</div>
         <div style="font-size:0.8rem; color:var(--text-muted);" id="user-display-name"></div>
         <span id="sync-status" style="display:none; font-size:0.75rem; font-weight:600; color:var(--muted); white-space:nowrap;"></span>
@@ -1515,6 +1528,7 @@
                 <div class="form-group"><label>Direccion de la Obra</label><input type="text" id="new-direccion" placeholder="Direccion completa"></div>
                 <div class="form-group"><label>Fecha de Alta</label><input type="date" id="new-fecha-alta"></div>
                 <div class="form-group"><label>Fecha 2da Insp. (Opcional)</label><input type="date" id="new-segunda-inspeccion"></div>
+                <div class="form-group"><label>Origen</label><select id="new-origen"><option value="VENTA">Venta</option><option value="OCA">OCA (requiere 2ª inspeccion)</option></select></div>
                 <div class="form-group"><label>Requiere Ingenieria?</label><select id="new-ingenieria"><option value="no">No</option><option value="si">Si</option></select></div>
                 <div class="form-group"><label>Delegacion</label><select id="new-delegacion"><option value="">-- Seleccionar --</option></select></div>
                 <div class="form-group"><label>Numero de Equipo</label><input type="text" id="new-equipo" placeholder="Ej: EQ-001"></div>
@@ -1959,7 +1973,7 @@
 
             <div class="report-table-wrapper">
                 <table class="report-table" style="margin-top:20px;">
-                    <thead><tr><th>Usuario</th><th>Nombre</th><th>Perfil</th><th>Vinculo</th><th>Delegacion</th><th>Activo</th><th id="th-usuarios-estado">Contraseña</th><th>Acciones</th></tr></thead>
+                    <thead><tr><th>Usuario</th><th>Nombre</th><th>Perfil</th><th>Vinculo</th><th>Delegacion</th><th>Activo</th><th>Ultimo acceso</th><th id="th-usuarios-estado">Contraseña</th><th>Acciones</th></tr></thead>
                     <tbody id="usuarios-body"></tbody>
                 </table>
             </div>
@@ -2116,6 +2130,7 @@
             return t > 0 && ok;
         } },
         operario_fecha_inicio: { txt: 'Operario asignado y fecha de inicio informada', ok: o => !!((o.id_tecnico || o.id_autonomo) && o.fecha_inicio) },
+        materiales_pedidos: { txt: 'Todos los materiales de la toma de datos pedidos', ok: o => materialesSinPedir(o).length === 0 },
         documentacion_firmada: { txt: 'Documentacion de cierre firmada', ok: o => !!o.documentacion_firmada }
     };
     function getFasesPorDefecto() {
@@ -2127,7 +2142,7 @@
             { id: 'TOMA_DATOS', activa: true, condicion: 'siempre', requisitos: [] },
             { id: 'INGENIERIA', activa: true, condicion: 'ingenieria', requisitos: [] },
             { id: 'MATERIAL_SOLICITADO', activa: true, condicion: 'siempre', requisitos: [] },
-            { id: 'MATERIALES_PENDIENTES', activa: true, condicion: 'siempre', requisitos: ['pedido_lanzado'] },
+            { id: 'MATERIALES_PENDIENTES', activa: true, condicion: 'siempre', requisitos: ['pedido_lanzado', 'materiales_pedidos'] },
             { id: 'PLANIFICAR_REALIZACION', activa: true, condicion: 'siempre', requisitos: ['material_recibido'] },
             { id: 'TRABAJOS_PLANIFICADOS', activa: true, condicion: 'autonomo', requisitos: ['operario_fecha_inicio'] },
             { id: 'ASIGNADA', activa: true, condicion: 'tecnico', requisitos: ['operario_fecha_inicio'] },
@@ -2295,6 +2310,7 @@
         document.getElementById('login-screen').style.display = 'none';
         document.getElementById('main-app').style.display = 'block';
         applyUserPermissions();
+        actualizarMenuDatos();
         document.getElementById('user-display-name').textContent = currentUser.nombre || currentUser.email;
         updateUserRoleBadge();
         if (USE_SUPABASE) {
@@ -2773,6 +2789,7 @@
     }
 
     function switchSubTab(subTabName) {
+        if (subTabName === 'maestros-usuarios' && USE_SUPABASE && currentUser && currentUser.perfil === 'ADMIN') cargarUsuariosAdmin().then(renderUsuariosTab);
         document.querySelectorAll('.subtab-btn').forEach(btn => btn.classList.remove('active'));
         document.querySelectorAll('.subtab-content').forEach(content => content.classList.remove('active'));
         
@@ -3580,7 +3597,7 @@
                     <td><span class="version-badge" style="background:${u.perfil === 'ADMIN' ? '#c0392b' : u.perfil === 'SUPERVISOR' ? '#e67e22' : '#34495e'};">${u.perfil}</span></td>
                     <td>${vinculoLabel || '-'}</td>
                     <td>${u.delegacion || '-'}</td>
-                    <td>${u.activo ? 'Si' : 'No'}</td>
+                    <td>${u.activo ? 'Si' : 'No'}</td><td>${u.ultimo_acceso ? new Date(u.ultimo_acceso).toLocaleString('es-ES') : '-'}</td>
                     ${USE_SUPABASE ? `<td>${u.activo ? '<span style="color:var(--success);">Acceso activo</span>' : '<span style="color:var(--warn); font-weight:bold;">Pendiente de activar</span>'}</td>
                     <td>
                         <button class="warning-btn" onclick="cargarFormUsuario(${i})">Editar</button>
@@ -3631,7 +3648,7 @@
 
         if (USE_SUPABASE) {
             if (indexIn.value === "") {
-                alert("En modo multiusuario los usuarios se dan de alta ellos mismos con 'Crear cuenta' en la pantalla de acceso. Aparecerán aquí pendientes de activar.");
+                crearInvitacionUsuario({ email, nombre, perfil, vinculo, delegacion, activo, permisos });
                 return;
             }
             return guardarUsuarioSupabase(parseInt(indexIn.value), { nombre, perfil, vinculo, delegacion, activo, permisos });
@@ -3888,6 +3905,8 @@
             // Toda ficha nace en ACTIVO; al lanzar la toma de datos pasa a INGENIERIA (si la requiere) o a SOLICITAR MATERIAL.
             estado_workflow: 'ACTIVO',
             estado_previo_toma_datos: '',
+            origen: (document.getElementById('new-origen') || {}).value === 'OCA' ? 'OCA' : 'VENTA',
+            lineas_toma: [],
             requiere_ingenieria: ingSelect.value === 'si',
             materiales_recibidos: true,
             autonomo_contratado: false,
@@ -3920,6 +3939,7 @@
             adjuntos_requeridos: []
         };
 
+        if (!validarOrigenOCA(nuevaObra)) return;
         dataset.push(nuevaObra);
         delete cardCollapseState[id_ot];
         guardarDatosEnLocalStorage();
@@ -4199,6 +4219,7 @@
                         &#128196; Fichero seleccionado con el explorador &nbsp;|&nbsp; &#9998; Nombre escrito a mano — recuerde adjuntar el fichero manualmente antes de enviar el correo.
                     </div>
                 </div>
+                ${lineasTomaHtml(obra)}
                 <div style="margin-top:6px;">
                     <div class="acciones-seccion">
                         <button class="action-btn" style="width:100%; font-size:0.75rem; padding:6px; background:var(--primary); margin-top:0;" onclick="lanzarTomaDatos('${obra.id_ot}')" title="Lanzar solicitud de toma de datos">
@@ -6897,7 +6918,9 @@
                     notificacion_inicio_fecha: row.notificacion_inicio_fecha || "",
                     notificacion_inicio_fecha_planificada: row.notificacion_inicio_fecha_planificada || "",
                     notificacion_fin_fecha_planificada: row.notificacion_fin_fecha_planificada || "",
-                    adjuntos_requeridos: row.adjuntos_requeridos ? JSON.parse(JSON.stringify(row.adjuntos_requeridos)) : []
+                    adjuntos_requeridos: row.adjuntos_requeridos ? JSON.parse(JSON.stringify(row.adjuntos_requeridos)) : [],
+                    origen: row.origen || "VENTA",
+                    lineas_toma: row.lineas_toma ? JSON.parse(JSON.stringify(row.lineas_toma)) : []
                 };
             } else {
                 obras[row.id_ot].tipo_personal = row.tipo_personal || obras[row.id_ot].tipo_personal || "";
@@ -7066,7 +7089,9 @@
             notificacion_inicio_realizada: !!obra.notificacion_inicio_realizada,
             notificacion_inicio_fecha: obra.notificacion_inicio_fecha || "",
             notificacion_inicio_fecha_planificada: obra.notificacion_inicio_fecha_planificada || "",
-            notificacion_fin_fecha_planificada: obra.notificacion_fin_fecha_planificada || ""
+            notificacion_fin_fecha_planificada: obra.notificacion_fin_fecha_planificada || "",
+            origen: obra.origen || "VENTA",
+            lineas_toma: JSON.parse(JSON.stringify(obra.lineas_toma || []))
         };
         if(!obra.pedidos || obra.pedidos.length === 0) {
             dataset.push({
@@ -7124,6 +7149,7 @@
     }
 
     function exportarBaseDatosCSV() {
+        if (!esAdminDatos()) { avisoSoloAdmin(); return; }
         let lineas = [];
         const cabecera = CONFIG_ESTRUCTURA_CAMPOS.map(c => c.key).join(",");
         lineas.push(cabecera);
@@ -7223,9 +7249,10 @@
         URL.revokeObjectURL(url);
     }
 
-    function exportarBaseDatosJSON() {
+    function exportarBaseDatosJSON(prefijo) {
+        if (!esAdminDatos()) { avisoSoloAdmin(); return; }
         const fullExport = {
-            metadata: { software: "RMC", version: "3.12.0", export_date: new Date().toISOString() },
+            metadata: { software: "RMC", version: "3.13.0", export_date: new Date().toISOString() },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -7238,7 +7265,7 @@
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.setAttribute("href", url);
-        link.setAttribute("download", `RMC_JSON_BACKUP_${new Date().toISOString().split('T')[0]}_${getExportTimestamp()}.json`);
+        link.setAttribute("download", `${prefijo || 'RMC_JSON_BACKUP'}_${new Date().toISOString().split('T')[0]}_${getExportTimestamp()}.json`);
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -7248,6 +7275,8 @@
     function ejecutarImportacion(ev) {
         const archivo = ev.target.files[0];
         if(!archivo) return;
+        if (!esAdminDatos()) { avisoSoloAdmin(); ev.target.value = ''; return; }
+        if (/\.xlsx?$/i.test(archivo.name)) { importarExcelArchivo(archivo); ev.target.value = ''; return; }
         if (USE_SUPABASE && !confirm("ATENCION: restaurar una copia REEMPLAZA los datos compartidos de TODOS los usuarios (OTs, maestros, tipos de reforma, delegaciones y fases). Los usuarios y contraseñas no se importan. ¿Continuar?")) { ev.target.value = ''; return; }
 
         const lector = new FileReader();
@@ -7262,6 +7291,7 @@
                         if(parsed.delegaciones) delegaciones = parsed.delegaciones;
                         if(parsed.usuarios && !USE_SUPABASE) usuarios = parsed.usuarios;
                         if(parsed.fasesFlujo) fasesFlujo = normalizarFases(parsed.fasesFlujo);
+                        if (dataset.length) exportarBaseDatosJSON('RMC_ANTES_DE_RESTAURAR');
                         dataset = [];
                         parsed.fichas.forEach(f => inyectarObraEnDataset(f));
                         guardarDatosEnLocalStorage();
@@ -7284,6 +7314,7 @@
                     const separador = primeraLinea.includes(';') ? ';' : ',';
                     const splitRegex = separador === ';' ? /;/ : /,(?=(?:(?:[^"]*"){2})*[^"]*$)/;
 
+                    if (dataset.length) exportarBaseDatosJSON('RMC_ANTES_DE_RESTAURAR');
                     dataset = [];
                     let masterParsed = false;
                     let mmLinesFound = false;
@@ -7518,7 +7549,11 @@
         (rCfg.data || []).forEach(c => { cfgSet(c.key, c.value); SYNC.cfgVersion[c.key] = c.version; });
         CONFIG_KEYS.forEach(k => { SYNC.cfgSnap[k] = JSON.stringify(cfgGet(k)); });
         try { const c = localStorage.getItem("rmc_collapse_state"); if (c) cardCollapseState = JSON.parse(c); } catch (e) {}
-        if (currentUser && currentUser.perfil === 'ADMIN') await cargarUsuariosAdmin();
+        if (currentUser && currentUser.perfil === 'ADMIN') {
+            await cargarUsuariosAdmin();
+            const np = usuarios.filter(u => !u.activo).length;
+            if (np) avisoSync(`Hay ${np} usuario(s) pendiente(s) de activar. Revíselos en Configuraciones Maestras > Usuarios.`);
+        }
         renderStructureMeta();
         populateDelegacionSelectors();
         normalizarObrasFinalizadas();
@@ -7634,6 +7669,7 @@
         SYNC.canal = SYNC.sb.channel('rmc-cambios')
             .on('postgres_changes', { event: '*', schema: 'public', table: 'ots' }, onCambioRemotoOt)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'config' }, onCambioRemotoCfg)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, onCambioPerfil)
             .subscribe();
     }
     function onCambioRemotoOt(payload) {
@@ -7703,6 +7739,7 @@
             return;
         }
         SYNC.uid = user.id;
+        try { SYNC.sb.rpc('registrar_acceso').then(() => {}, () => {}); } catch (e) {}
         currentUser = { id: perfil.id, email: perfil.email, nombre: perfil.nombre, perfil: perfil.perfil, vinculo: perfil.vinculo || '',
                         delegacion: perfil.delegacion || '', activo: perfil.activo, permisos: perfil.permisos || {} };
         errorDiv.style.display = 'none';
@@ -7801,9 +7838,36 @@
         const { data, error } = await SYNC.sb.from('profiles').select('*').order('created_at');
         if (error) { console.error(error); return; }
         usuarios = (data || []).map(p => ({ id: p.id, email: p.email, nombre: p.nombre, perfil: p.perfil, vinculo: p.vinculo || '',
-            delegacion: p.delegacion || '', activo: p.activo, permisos: p.permisos || {} }));
+            delegacion: p.delegacion || '', activo: p.activo, permisos: p.permisos || {}, ultimo_acceso: p.ultimo_acceso || '' }));
+        await cargarInvitaciones();
+        actualizarInsigniaUsuarios();
         const th = document.getElementById('th-usuarios-estado'); if (th) th.textContent = 'Estado';
     }
+    // ---------- Invitaciones: el ADMIN "da de alta" y el usuario se registra con Crear cuenta ----------
+    let invitaciones = [];
+    async function cargarInvitaciones() {
+        const { data, error } = await SYNC.sb.from('invitaciones').select('*').order('created_at');
+        invitaciones = error ? [] : (data || []);
+    }
+    async function crearInvitacionUsuario(u) {
+        if (usuarios.some(x => x.email === u.email)) { alert('Ese correo ya tiene cuenta. Use "Editar" en la lista.'); return; }
+        const { error } = await SYNC.sb.from('invitaciones').upsert({ email: u.email, nombre: u.nombre, perfil: u.perfil, vinculo: u.vinculo || '', delegacion: u.delegacion || '', activo: u.activo, permisos: u.permisos });
+        if (error) { alert('No se pudo crear la invitacion (¿ejecuto 003_invitaciones.sql?): ' + error.message); return; }
+        await cargarInvitaciones(); renderUsuariosTab(); limpiarFormUsuario();
+        alert(`Invitacion creada. Indique a ${u.email} que pulse "Crear cuenta" con ese correo: entrara con el perfil y permisos configurados.`);
+    }
+    async function quitarInvitacion(email) {
+        if (!confirm('¿Quitar la invitacion de ' + email + '?')) return;
+        await SYNC.sb.from('invitaciones').delete().eq('email', email);
+        await cargarInvitaciones(); renderUsuariosTab();
+    }
+    const _renderUsuariosTabBase = renderUsuariosTab;
+    renderUsuariosTab = function () {
+        _renderUsuariosTabBase();
+        const body = document.getElementById('usuarios-body');
+        if (!USE_SUPABASE || !body || !invitaciones.length) return;
+        body.insertAdjacentHTML('beforeend', invitaciones.map(i => `<tr style="opacity:.85;"><td><b>${escH(i.email)}</b></td><td>${escH(i.nombre) || '-'}</td><td>${escH(i.perfil)}</td><td>${escH(i.vinculo) || '-'}</td><td>${escH(i.delegacion) || '-'}</td><td>${i.activo ? 'Si' : 'No'}</td><td>-</td><td><span style="color:var(--warn);font-weight:bold;">Invitado: pendiente de registro</span></td><td><button class="danger-btn" onclick="quitarInvitacion('${escH(i.email)}')">Quitar invitacion</button></td></tr>`).join(''));
+    };
     async function guardarUsuarioSupabase(idx, cambios) {
         const u = usuarios[idx];
         if (u.id === currentUser.id && (cambios.perfil !== 'ADMIN' || !cambios.activo)) {
@@ -7833,6 +7897,532 @@
         const u = usuarios[idx];
         const { error } = await SYNC.sb.auth.resetPasswordForEmail(u.email, { redirectTo: window.location.href.split('#')[0] });
         alert(error ? 'No se pudo enviar: ' + error.message : `Se ha enviado a ${u.email} un enlace para crear una nueva contrasegna.`);
+    }
+
+    // =====================================================================
+    // v3.13 - MENU "DATOS": importar (Excel / JSON), exportar Excel (3 hojas), copia de seguridad JSON
+    //  - TODO el menu es EXCLUSIVO del perfil ADMIN (importar, exportar Excel y copia JSON).
+    //  - El Excel contiene TODOS los campos de OTs, pedidos/articulos y trabajos valorados (ida y vuelta sin perdida).
+    //  - Maestros, tipos de reforma, delegaciones y fases van en la copia JSON.
+    //  - El Excel se IMPORTA en modo "upsert": crea/actualiza OTs, pedidos y trabajos, pero NUNCA borra nada.
+    //  - Antes de importar o restaurar se descarga una copia automatica del estado actual.
+    // =====================================================================
+    function esAdminDatos() { return !!currentUser && currentUser.perfil === 'ADMIN'; }
+    function puedeImportarDatos() { return esAdminDatos(); }
+    function avisoSoloAdmin() { alert('Solo los usuarios con perfil ADMIN pueden importar o exportar datos.'); }
+    function actualizarMenuDatos() {
+        const m = document.getElementById('datos-menu');
+        if (m) m.style.display = esAdminDatos() ? '' : 'none';
+    }
+    function cerrarMenuDatos() {
+        const dd = document.getElementById('datos-dropdown');
+        const bt = document.getElementById('datos-menu-btn');
+        if (dd) dd.style.display = 'none';
+        if (bt) bt.setAttribute('aria-expanded', 'false');
+    }
+    function toggleMenuDatos(ev) {
+        if (ev) ev.stopPropagation();
+        const dd = document.getElementById('datos-dropdown');
+        if (!dd) return;
+        const abrir = dd.style.display === 'none';
+        if (abrir) actualizarMenuDatos();
+        dd.style.display = abrir ? '' : 'none';
+        document.getElementById('datos-menu-btn').setAttribute('aria-expanded', abrir ? 'true' : 'false');
+    }
+    document.addEventListener('click', e => { if (!e.target.closest('#datos-menu')) cerrarMenuDatos(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') cerrarMenuDatos(); });
+
+    function menuDatosImportar() {
+        cerrarMenuDatos();
+        if (!esAdminDatos()) { avisoSoloAdmin(); return; }
+        document.getElementById('import-file').click();
+    }
+    function menuDatosBackupJson() {
+        cerrarMenuDatos();
+        if (!esAdminDatos()) { avisoSoloAdmin(); return; }
+        exportarBaseDatosJSON();
+    }
+
+    // ---------- Definicion de las 3 hojas (se usa para exportar y para importar) ----------
+    // t: tipo de dato. Las columnas "calc" son informativas y se ignoran al importar.
+    const XL_COLS_OT = [
+        { h: 'OT', k: 'id_ot' }, { h: 'Direccion', k: 'direccion' },
+        { h: 'Delegacion', k: 'delegacion', t: 'deleg' }, { h: 'N equipo', k: 'numero_equipo' },
+        { h: 'Estado', k: 'estado_workflow', t: 'estado' }, { h: 'Estado previo toma datos', k: 'estado_previo_toma_datos', t: 'estado' },
+        { h: 'Fases completadas', k: 'fases_ok', t: 'fases' },
+        { h: 'Requiere ingenieria', k: 'requiere_ingenieria', t: 'bool' }, { h: 'Material recibido', k: 'materiales_recibidos', t: 'bool' },
+        { h: 'Autonomo contratado', k: 'autonomo_contratado', t: 'bool' }, { h: 'Autonomo', k: 'id_autonomo', t: 'autonomo' },
+        { h: 'Tecnico asignado', k: 'tecnico_asignado', t: 'bool' }, { h: 'Tecnico', k: 'id_tecnico', t: 'tecnico' },
+        { h: 'Tipo personal', k: 'tipo_personal', t: 'tipo' }, { h: 'Trabajos planificados', k: 'trabajos_planificados', t: 'bool' },
+        { h: 'Documentacion firmada', k: 'documentacion_firmada', t: 'bool' },
+        { h: 'Fecha creacion', k: 'fecha_creacion', t: 'fecha' }, { h: 'Fecha 2a inspeccion', k: 'fecha_segunda_inspeccion', t: 'fecha' },
+        { h: 'Fecha compromiso', k: 'fecha_compromiso', t: 'fecha' }, { h: 'Fecha inicio', k: 'fecha_inicio', t: 'fecha' },
+        { h: 'Fecha fin', k: 'fecha_fin', t: 'fecha' },
+        { h: 'Descripcion trabajo', k: 'descripcion_trabajo' }, { h: 'Importe trabajos (calculado)', k: 'importe_trabajos', t: 'calc' },
+        { h: 'Toma datos lanzada', k: 'toma_datos_lanzada', t: 'bool' }, { h: 'Toma datos realizada', k: 'toma_datos_realizada', t: 'bool' },
+        { h: 'Toma datos fecha solicitud', k: 'toma_datos_fecha_solicitud', t: 'fecha' },
+        { h: 'Toma datos destinatario', k: 'toma_datos_destinatario' }, { h: 'Toma datos asunto', k: 'toma_datos_asunto' },
+        { h: 'Adjuntos requeridos', k: 'adjuntos_requeridos', t: 'adjuntos' },
+        { h: 'Email coordinacion', k: 'email_coordinacion' }, { h: 'Tel coordinacion', k: 'tel_coordinacion' },
+        { h: 'Comentarios coordinacion', k: 'comentarios_coordinacion' },
+        { h: 'Notificacion inicio realizada', k: 'notificacion_inicio_realizada', t: 'bool' },
+        { h: 'Notificacion inicio fecha', k: 'notificacion_inicio_fecha', t: 'fecha' },
+        { h: 'Notificacion inicio fecha planificada', k: 'notificacion_inicio_fecha_planificada', t: 'fecha' },
+        { h: 'Notificacion fin fecha planificada', k: 'notificacion_fin_fecha_planificada', t: 'fecha' }
+    ];
+    const XL_COLS_PED = [
+        { h: 'OT', k: 'id_ot' }, { h: 'Pedido', k: 'id_pedido' }, { h: 'Fecha pedido', k: 'fecha_pedido' },
+        { h: 'Proveedor', k: 'email_proveedor' }, { h: 'Fecha lanzamiento', k: 'lanzado_fecha' },
+        { h: 'Articulo ID', k: 'id_articulo' }, { h: 'Articulo', k: 'nombre_articulo' },
+        { h: 'Estado articulo', k: 'estado_articulo' }, { h: 'Fecha retirada', k: 'llevado_fecha' }
+    ];
+    const XL_COLS_TRA = [
+        { h: 'OT', k: 'id_ot' }, { h: 'Trabajo', k: 'id_trabajo' }, { h: 'Fecha creacion trabajo', k: 'fecha_creacion' },
+        { h: 'Tarea ID', k: 'tarea_id' }, { h: 'Tarea', k: 'tarea' }, { h: 'Importe trabajo', k: 'importe' },
+        { h: 'Pedido autonomo fecha', k: 'lanzado_autonomo_fecha' }, { h: 'Pedido autonomo nombre', k: 'lanzado_autonomo_nombre' },
+        { h: 'FH fecha', k: 'lanzado_fh_fecha' }, { h: 'FH nombre', k: 'lanzado_fh_nombre' }
+    ];
+
+    function xlNorm(s) {
+        return String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    }
+    function xlDelegNombre(id) {
+        const d = delegaciones.find(x => String(x.id) === String(id));
+        return d ? d.nombre : (id || '');
+    }
+
+    // ---------- Exportar Excel (3 hojas) ----------
+    function menuDatosExportarExcel() {
+        cerrarMenuDatos();
+        if (!esAdminDatos()) { avisoSoloAdmin(); return; }
+        if (typeof XLSX === 'undefined') { alert('No se pudo cargar la libreria de Excel (comprobar la conexion) y recargue la pagina.'); return; }
+        const obras = Object.values(mapDatasetToObras()).sort((a, b) => String(a.id_ot).localeCompare(String(b.id_ot)));
+        if (!obras.length) { alert('No hay OTs para exportar.'); return; }
+        const fOts = [], fPed = [], fTra = [];
+        obras.forEach(o => {
+            fOts.push(XL_COLS_OT.map(c => {
+                const v = o[c.k];
+                if (c.t === 'bool') return v ? 'SI' : 'NO';
+                if (c.t === 'deleg') return xlDelegNombre(v);
+                if (c.t === 'calc') return Number(v) || 0;
+                if (c.t === 'fases') return Object.keys(v || {}).filter(k => v[k]).join('; ');
+                if (c.t === 'adjuntos') return (v || []).map(x => typeof x === 'string' ? 'manual: ' + x : (x.origen || 'manual') + ': ' + (x.nombre || '')).join(' | ');
+                return v == null ? '' : v;
+            }));
+            (o.pedidos || []).forEach(p => {
+                const arts = (p.articulos && p.articulos.length) ? p.articulos : [null];
+                arts.forEach(a => fPed.push([o.id_ot, p.id_pedido || '', p.fecha_pedido || '', p.email_proveedor || '', p.lanzado_fecha || '',
+                    a ? (a.id || '') : '', a ? (a.nombre || '') : '', a ? (a.estado || '') : '', a ? (a.llevado_fecha || '') : '']));
+            });
+            (o.trabajos_valorados || []).forEach(tv => {
+                const tareas = (tv.tareas && tv.tareas.length) ? tv.tareas : [null];
+                tareas.forEach((t, i) => fTra.push([o.id_ot, tv.id || '',
+                    // Los datos del trabajo (y su importe) solo en la primera fila para que al sumar la columna no se duplique.
+                    i === 0 ? (tv.fecha_creacion || '') : '', t ? (t.id || '') : '', t ? (t.descripcion || '') : '',
+                    i === 0 ? (Number(tv.importe) || 0) : '',
+                    i === 0 ? (tv.lanzado_autonomo_fecha || '') : '', i === 0 ? (tv.lanzado_autonomo_nombre || '') : '',
+                    i === 0 ? (tv.lanzado_fh_fecha || '') : '', i === 0 ? (tv.lanzado_fh_nombre || '') : '']));
+            });
+        });
+        const hoja = (cols, filas, anchos) => {
+            const ws = XLSX.utils.aoa_to_sheet([cols.map(c => c.h)].concat(filas));
+            ws['!cols'] = anchos.map(w => ({ wch: w }));
+            ws['!autofilter'] = { ref: ws['!ref'] };
+            return ws;
+        };
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_OT, fOts, [12, 36, 16, 12, 22, 22, 30, 12, 12, 12, 18, 12, 18, 12, 12, 12, 13, 13, 13, 13, 13, 36, 14, 12, 12, 18, 22, 30, 40, 26, 14, 36, 12, 18, 18, 18]), 'OTs');
+        XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_PED, fPed, [12, 16, 18, 28, 18, 14, 34, 14, 18]), 'Pedidos');
+        XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_TRA, fTra, [12, 12, 14, 12, 40, 12, 18, 22, 18, 22]), 'Trabajos valorados');
+        XLSX.writeFile(wb, `RMC_EXCEL_${new Date().toISOString().split('T')[0]}_${getExportTimestamp()}.xlsx`);
+    }
+
+    // ---------- Importar Excel ----------
+    function importarExcelArchivo(archivo) {
+        if (typeof XLSX === 'undefined') { alert('No se pudo cargar la libreria de Excel (comprobar la conexion) y recargue la pagina.'); return; }
+        const lector = new FileReader();
+        lector.onload = e => {
+            try { aplicarImportacionExcel(XLSX.read(new Uint8Array(e.target.result), { type: 'array' })); }
+            catch (err) { console.error(err); alert('No se pudo leer el archivo Excel: ' + err.message); }
+        };
+        lector.readAsArrayBuffer(archivo);
+    }
+
+    // Lee una hoja por prefijo de nombre. Devuelve filas como objetos {clave: valor} solo con las columnas presentes.
+    function xlLeerHoja(wb, prefijo, cols) {
+        const nombre = wb.SheetNames.find(n => xlNorm(n).startsWith(prefijo));
+        if (!nombre) return null;
+        const filas = XLSX.utils.sheet_to_json(wb.Sheets[nombre], { header: 1, raw: true, defval: '' });
+        if (!filas.length) return { nombre, filas: [] };
+        const idx = {};
+        filas[0].forEach((cab, i) => { const c = cols.find(x => xlNorm(x.h) === xlNorm(cab)); if (c && !(c.k in idx)) idx[c.k] = i; });
+        if (!('id_ot' in idx)) return { nombre, filas: [], sinColumnaOt: true };
+        const out = [];
+        for (let r = 1; r < filas.length; r++) {
+            if (filas[r].every(v => String(v).trim() === '')) continue;
+            const o = { _fila: r + 1 };
+            Object.keys(idx).forEach(k => { o[k] = filas[r][idx[k]]; });
+            out.push(o);
+        }
+        return { nombre, filas: out };
+    }
+
+    // Texto libre: se eliminan < y > y las comillas dobles pasan a tipograficas (la app inserta textos en HTML sin escapar).
+    function xlTxt(v) { return String(v == null ? '' : v).replace(/[<>]/g, '').replace(/"/g, '\u201d').trim(); }
+    // Numero en formato espanol (1.234,56) o ingles (1234.56)
+    function xlNumero(v) {
+        let t = String(v).replace(/[\s\u20ac]/g, '');
+        if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+        return /^-?\d+(\.\d+)?$/.test(t) ? parseFloat(t) : NaN;
+    }
+    function xlBool(v) { return /^(si|s|1|true|x|yes)$/i.test(xlNorm(v)); }
+    // Fechas: se conserva tal cual el formato ISO de la app (AAAA-MM-DD o AAAA-MM-DD HH:MM). Tambien se acepta dd/mm/aaaa [HH:MM] y numeros de Excel.
+    function xlFecha(v) {
+        if (v === '' || v == null) return '';
+        if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+        const t = String(v).trim();
+        if (/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/.test(t)) return t;
+        const m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})(?:\s+(\d{1,2}):(\d{2}))?$/);
+        if (m) return m[3] + '-' + m[2].padStart(2, '0') + '-' + m[1].padStart(2, '0') + (m[4] ? ' ' + m[4].padStart(2, '0') + ':' + m[5] : '');
+        return null; // no reconocida
+    }
+    function xlOtId(v) {
+        let t = typeof v === 'number' ? String(Math.trunc(v)).padStart(9, '0') : String(v == null ? '' : v).trim();
+        return /^\d{9}$/.test(t) ? t : null; // mismo criterio que "Crear OT": 9 digitos exactos
+    }
+    function xlResolver(lista, v, campoId) {
+        const n = xlNorm(v);
+        const it = lista.find(x => xlNorm(x.nombre) === n || (campoId && xlNorm(x[campoId]) === n));
+        return it || null;
+    }
+    function xlObraNueva(id) {
+        return {
+            id_ot: id, direccion: '', fecha_creacion: new Date().toISOString().split('T')[0], fecha_segunda_inspeccion: '',
+            estado_workflow: 'ACTIVO', estado_previo_toma_datos: '', requiere_ingenieria: false, materiales_recibidos: true,
+            autonomo_contratado: false, id_autonomo: '', tecnico_asignado: false, id_tecnico: '', trabajos_planificados: false,
+            fecha_inicio: '', fecha_fin: '', documentacion_firmada: false, descripcion_trabajo: '', tipo_personal: '', importe_trabajos: 0,
+            tareas_valoradas: [], trabajos_valorados: [], pedidos: [], delegacion: '', numero_equipo: '', fecha_compromiso: '',
+            toma_datos_lanzada: false, toma_datos_realizada: false, toma_datos_fecha_solicitud: '', toma_datos_destinatario: '',
+            toma_datos_asunto: '', email_coordinacion: '', tel_coordinacion: '', comentarios_coordinacion: '',
+            notificacion_inicio_realizada: false, notificacion_inicio_fecha: '', adjuntos_requeridos: []
+        };
+    }
+
+    function aplicarImportacionExcel(wb) {
+        const hOts = xlLeerHoja(wb, 'ots', XL_COLS_OT);
+        const hPed = xlLeerHoja(wb, 'pedidos', XL_COLS_PED);
+        const hTra = xlLeerHoja(wb, 'trabajos', XL_COLS_TRA);
+        if (!hOts && !hPed && !hTra) {
+            alert('El Excel no tiene hojas reconocibles. Deben llamarse "OTs", "Pedidos" y/o "Trabajos valorados" (use "Exportar Excel" para obtener la plantilla).');
+            return;
+        }
+        [['OTs', hOts], ['Pedidos', hPed], ['Trabajos valorados', hTra]].forEach(([n, h]) => {
+            if (h && h.sinColumnaOt) alert(`La hoja "${n}" no tiene la columna "OT" y se ignorara.`);
+        });
+
+        const avisos = [];
+        const aviso = m => { if (avisos.length < 300) avisos.push(m); };
+        const mapa = mapDatasetToObras();
+        const antes = {};
+        const trabajo = {};
+        const nuevas = new Set();
+        const conTrabajos = new Set();
+        const matFijo = new Set();   // OTs cuyo "Material recibido" viene explicito en el Excel
+        const conPedidos = new Set(); // OTs cuyos pedidos se han tocado
+        const obtener = (id, creable) => {
+            if (trabajo[id]) return trabajo[id];
+            if (mapa[id]) { antes[id] = JSON.stringify(mapa[id]); trabajo[id] = JSON.parse(antes[id]); return trabajo[id]; }
+            if (creable) { trabajo[id] = xlObraNueva(id); nuevas.add(id); return trabajo[id]; }
+            return null;
+        };
+
+        // ----- Hoja OTs -----
+        if (hOts) hOts.filas.forEach(f => {
+            const id = xlOtId(f.id_ot);
+            if (!id) { aviso(`OTs fila ${f._fila}: ID de OT no valido (9 digitos).`); return; }
+            const o = obtener(id, true);
+            const estadoClave = v => {
+                const n = xlNorm(v);
+                return Object.keys(FASES_NOMBRES).find(k => xlNorm(k) === n || xlNorm(FASES_NOMBRES[k]) === n) || null;
+            };
+            XL_COLS_OT.forEach(c => {
+                if (c.k === 'id_ot' || c.t === 'calc' || !(c.k in f)) return;
+                const v = f[c.k];
+                const vacio = String(v).trim() === '';
+                if (c.t === 'bool') {
+                    if (vacio && (c.k === 'tecnico_asignado' || c.k === 'autonomo_contratado')) return; // en blanco: se deduce del nombre
+                    o[c.k] = xlBool(v);
+                }
+                else if (c.t === 'fecha') {
+                    const r = xlFecha(v);
+                    if (r === null) aviso(`OTs fila ${f._fila}: fecha no reconocida en "${c.h}" (${xlTxt(v)}); se mantiene el valor actual.`);
+                    else o[c.k] = r;
+                } else if (c.t === 'deleg') {
+                    if (vacio) o.delegacion = '';
+                    else {
+                        const d = xlResolver(delegaciones, v, 'id');
+                        if (!d) aviso(`OTs fila ${f._fila}: delegacion "${xlTxt(v)}" no existe en maestros; se mantiene la actual.`);
+                        else o.delegacion = d.id;
+                    }
+                } else if (c.t === 'estado') {
+                    if (vacio) { if (c.k === 'estado_previo_toma_datos') o[c.k] = ''; return; }
+                    const key = estadoClave(v);
+                    if (!key) { aviso(`OTs fila ${f._fila}: "${xlTxt(v)}" no es una fase conocida (${c.h}); se mantiene el valor actual.`); return; }
+                    if (c.k === 'estado_previo_toma_datos') o[c.k] = key;
+                    else if (key !== (o.estado_workflow || 'ACTIVO')) {
+                        if (!nuevas.has(id) && typeof marcarChecksHasta === 'function') marcarChecksHasta(o, key);
+                        o.estado_workflow = key;
+                    }
+                } else if (c.t === 'fases') {
+                    const ok = {};
+                    String(v).split(/[;,|]/).map(x => x.trim()).filter(Boolean).forEach(x => {
+                        const key = estadoClave(x);
+                        if (key) ok[key] = true; else aviso(`OTs fila ${f._fila}: fase "${xlTxt(x)}" desconocida en "${c.h}".`);
+                    });
+                    o.fases_ok = ok;
+                } else if (c.t === 'adjuntos') {
+                    o.adjuntos_requeridos = String(v).split(' | ').map(x => x.trim()).filter(Boolean).map(x => {
+                        const m = x.match(/^(manual|archivo)\s*:\s*(.*)$/i);
+                        return m ? { nombre: xlTxt(m[2]), origen: m[1].toLowerCase() } : { nombre: xlTxt(x), origen: 'manual' };
+                    }).filter(a => a.nombre);
+                } else if (c.t === 'tipo') {
+                    const n = xlNorm(v);
+                    if (vacio) return; // en blanco: se deduce del tecnico/autonomo
+                    else if (n === 'tecnico' || n === 'autonomo') o.tipo_personal = n.toUpperCase();
+                    else aviso(`OTs fila ${f._fila}: tipo de personal "${xlTxt(v)}" no valido (TECNICO / AUTONOMO).`);
+                } else if (c.t === 'tecnico' || c.t === 'autonomo') {
+                    if (vacio) { o[c.k] = ''; return; }
+                    const p = xlResolver(c.t === 'tecnico' ? maestros.tecnicos : maestros.autonomos, v);
+                    if (!p) aviso(`OTs fila ${f._fila}: "${xlTxt(v)}" no existe en maestros (${c.h}); se mantiene el actual.`);
+                    else o[c.k] = p.nombre;
+                } else { o[c.k] = xlTxt(v); }
+            });
+            if ('materiales_recibidos' in f) matFijo.add(id);
+            // Indicadores y tipo de personal en blanco (o ausentes): se deducen de los nombres de Tecnico / Autonomo.
+            const enBlanco = k => !(k in f) || String(f[k]).trim() === '';
+            if (('id_tecnico' in f) && enBlanco('tecnico_asignado')) o.tecnico_asignado = !!o.id_tecnico;
+            if (('id_autonomo' in f) && enBlanco('autonomo_contratado')) o.autonomo_contratado = !!o.id_autonomo;
+            if (enBlanco('tipo_personal') && ('id_tecnico' in f || 'id_autonomo' in f)) {
+                if (o.id_autonomo && !o.id_tecnico) o.tipo_personal = 'AUTONOMO';
+                else if (o.id_tecnico && !o.id_autonomo) o.tipo_personal = 'TECNICO';
+                else if (!o.id_tecnico && !o.id_autonomo) o.tipo_personal = '';
+            }
+            if (nuevas.has(id) && !o.direccion) {
+                aviso(`OTs fila ${f._fila}: la OT ${id} es nueva y no tiene direccion; no se crea.`);
+                delete trabajo[id]; nuevas.delete(id);
+            }
+        });
+
+        // ----- Hoja Pedidos (alta/actualizacion; no borra) -----
+        if (hPed) hPed.filas.forEach(f => {
+            const id = xlOtId(f.id_ot);
+            const o = id ? obtener(id, false) : null;
+            if (!o) { aviso(`Pedidos fila ${f._fila}: la OT ${id || xlTxt(f.id_ot)} no existe (cree antes la OT en la hoja OTs).`); return; }
+            const idPed = xlTxt(f.id_pedido);
+            if (!idPed) { aviso(`Pedidos fila ${f._fila}: falta el ID de pedido.`); return; }
+            o.pedidos = o.pedidos || [];
+            conPedidos.add(id);
+            let p = o.pedidos.find(x => x.id_pedido === idPed);
+            if (!p) { p = { id_pedido: idPed, fecha_pedido: '', email_proveedor: '', lanzado_fecha: '', articulos: [] }; o.pedidos.push(p); }
+            ['fecha_pedido', 'email_proveedor', 'lanzado_fecha'].forEach(k => { if (k in f && String(f[k]).trim() !== '') p[k] = xlTxt(f[k]); });
+            const idArt = xlTxt(f.id_articulo);
+            if (idArt) {
+                p.articulos = p.articulos || [];
+                let a = p.articulos.find(x => String(x.id) === idArt);
+                if (!a) { a = { id: idArt, nombre: '', estado: 'PENDIENTE', llevado_fecha: '' }; p.articulos.push(a); }
+                if (String(f.nombre_articulo || '').trim() !== '') a.nombre = xlTxt(f.nombre_articulo);
+                if (String(f.estado_articulo || '').trim() !== '') {
+                    const e = xlNorm(f.estado_articulo);
+                    if (e === 'recibido') a.estado = 'RECIBIDO';
+                    else if (e === 'pendiente') a.estado = 'PENDIENTE';
+                    else aviso(`Pedidos fila ${f._fila}: estado "${xlTxt(f.estado_articulo)}" no valido (PENDIENTE / RECIBIDO).`);
+                }
+                if (String(f.llevado_fecha || '').trim() !== '') a.llevado_fecha = xlTxt(f.llevado_fecha);
+            }
+        });
+
+        // ----- Hoja Trabajos valorados (alta/actualizacion; no borra) -----
+        let seq = 0;
+        if (hTra) hTra.filas.forEach(f => {
+            const id = xlOtId(f.id_ot);
+            const o = id ? obtener(id, false) : null;
+            if (!o) { aviso(`Trabajos fila ${f._fila}: la OT ${id || xlTxt(f.id_ot)} no existe.`); return; }
+            const idTv = xlTxt(f.id_trabajo);
+            if (!idTv) { aviso(`Trabajos fila ${f._fila}: falta el ID de trabajo.`); return; }
+            asegurarTrabajosValorados(o);
+            let tv = o.trabajos_valorados.find(x => x.id === idTv);
+            if (!tv) {
+                tv = { id: idTv, fecha_creacion: new Date().toISOString().split('T')[0], tareas: [], importe: 0,
+                       lanzado_autonomo_fecha: '', lanzado_autonomo_nombre: '', lanzado_fh_fecha: '', lanzado_fh_nombre: '' };
+                o.trabajos_valorados.push(tv);
+            }
+            conTrabajos.add(id);
+            if ('fecha_creacion' in f && String(f.fecha_creacion).trim() !== '') {
+                const r = xlFecha(f.fecha_creacion);
+                if (r === null) aviso(`Trabajos fila ${f._fila}: fecha de creacion no reconocida.`); else tv.fecha_creacion = r;
+            }
+            if ('importe' in f && String(f.importe).trim() !== '') {
+                const n = typeof f.importe === 'number' ? f.importe : xlNumero(f.importe);
+                if (isNaN(n) || n < 0) aviso(`Trabajos fila ${f._fila}: importe no valido (${xlTxt(f.importe)}).`); else tv.importe = Math.round(n * 100) / 100;
+            }
+            ['lanzado_autonomo_fecha', 'lanzado_autonomo_nombre', 'lanzado_fh_fecha', 'lanzado_fh_nombre'].forEach(k => {
+                if (k in f && String(f[k]).trim() !== '') tv[k] = xlTxt(f[k]);
+            });
+            const idT = xlTxt(f.tarea_id), desc = xlTxt(f.tarea);
+            if (idT || desc) {
+                tv.tareas = tv.tareas || [];
+                let t = idT ? tv.tareas.find(x => String(x.id) === idT) : null;
+                if (!t) { t = { id: idT || ('TV-' + Date.now().toString().slice(-6) + (seq++)), descripcion: '' }; tv.tareas.push(t); }
+                if (desc) t.descripcion = desc;
+            }
+        });
+
+        // ----- Resumen -----
+        conTrabajos.forEach(id => { if (trabajo[id]) sincronizarTrabajosValorados(trabajo[id]); });
+        Object.keys(trabajo).forEach(id => {
+            if (!conPedidos.has(id) || matFijo.has(id)) return;
+            const o = trabajo[id];
+            let todos = true, total = 0;
+            (o.pedidos || []).forEach(p => (p.articulos || []).forEach(a => { total++; if (a.estado !== 'RECIBIDO') todos = false; }));
+            o.materiales_recibidos = total > 0 ? todos : true;
+        });
+        const nuevasLista = [], modificadas = [];
+        Object.keys(trabajo).forEach(id => {
+            if (nuevas.has(id)) nuevasLista.push(id);
+            else if (JSON.stringify(trabajo[id]) !== antes[id]) modificadas.push(id);
+        });
+        const txtAvisos = avisos.length ? `\n\nAvisos (${avisos.length}):\n- ` + avisos.slice(0, 8).join('\n- ') + (avisos.length > 8 ? `\n... y ${avisos.length - 8} mas (ver consola)` : '') : '';
+        if (avisos.length) console.warn('Avisos de importacion Excel:', avisos);
+        if (!nuevasLista.length && !modificadas.length) { alert('El Excel no introduce ningun cambio.' + txtAvisos); return; }
+        const ok = confirm(`Importacion de Excel\n\nOTs nuevas: ${nuevasLista.length}\nOTs modificadas: ${modificadas.length}\n\nEl Excel solo crea y actualiza; nunca borra OTs, pedidos ni trabajos.\nSe descargara antes una copia de seguridad del estado actual.${txtAvisos}\n\n¿Aplicar los cambios?`);
+        if (!ok) return;
+        if (dataset.length) exportarBaseDatosJSON('RMC_ANTES_DE_IMPORTAR_EXCEL');
+        nuevasLista.concat(modificadas).forEach(id => inyectarObraEnDataset(trabajo[id]));
+        guardarDatosEnLocalStorage();
+        refrescarVistaDespuesDeImportar();
+        alert(`Importacion completada: ${nuevasLista.length} OT nuevas y ${modificadas.length} modificadas.`);
+    }
+
+    // =====================================================================
+    // v3.14 - Aviso de usuarios pendientes, Origen OCA/Venta y lineas de toma de datos con materiales
+    // =====================================================================
+    const escH = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    // ---------- Usuarios pendientes (solo ADMIN) ----------
+    function actualizarInsigniaUsuarios() {
+        if (!USE_SUPABASE || !currentUser || currentUser.perfil !== 'ADMIN') return;
+        const n = usuarios.filter(u => !u.activo).length;
+        const b = n ? ` <span style="background:var(--bad);color:#fff;border-radius:999px;padding:0 7px;font-size:.7rem;font-weight:700;">${n}</span>` : '';
+        [['tab-btn-maestras', 'Configuraciones Maestras'], ['subtab-btn-usuarios', 'Usuarios']].forEach(([id, t]) => {
+            const el = document.getElementById(id); if (el) el.innerHTML = t + b;
+        });
+    }
+    async function onCambioPerfil(payload) {
+        if (!currentUser || currentUser.perfil !== 'ADMIN') return;
+        await cargarUsuariosAdmin();
+        renderUsuariosTab();
+        if (payload.eventType === 'INSERT' && payload.new && !payload.new.activo)
+            avisoSync(`Nuevo usuario pendiente de activar: ${payload.new.email}. Revíselo en Configuraciones Maestras > Usuarios.`);
+    }
+
+    // ---------- Origen OCA: 2a inspeccion obligatoria + tipo de reforma "2a inspeccion" ----------
+    function validarOrigenOCA(obra) {
+        if (obra.origen !== 'OCA') return true;
+        if (!obra.fecha_segunda_inspeccion) { alert('Una OT de origen OCA requiere informar la Fecha de 2da Inspeccion.'); return false; }
+        const tipo = tiposReforma.find(t => /(2|segunda|2da).{0,6}insp|insp.{0,12}(2|segunda)/i.test(t.nombre));
+        if (!tipo) { alert('No existe el tipo de reforma "2ª Inspeccion". Creelo en Configuraciones Maestras > Tipos de Reforma y repita la operacion.'); return false; }
+        const lista = (obra.descripcion_trabajo || '').split('|').map(x => x.trim()).filter(Boolean);
+        if (!lista.includes(tipo.nombre)) lista.push(tipo.nombre);
+        obra.descripcion_trabajo = lista.join('|');
+        return true;
+    }
+    function cambiarOrigenObra(id_ot, v) {
+        editarObraToma(id_ot, o => {
+            const previo = o.origen; o.origen = v;
+            if (!validarOrigenOCA(o)) o.origen = previo;
+        });
+    }
+
+    // ---------- Lineas de toma de datos (defectos de OCA / articulos vendidos) con sus materiales ----------
+    function materialesSinPedir(obra) {
+        const r = [];
+        (obra.lineas_toma || []).forEach(l => (l.materiales || []).forEach(m => { if (!m.pedido) r.push(m); }));
+        return r;
+    }
+    function editarObraToma(id_ot, fn) {
+        if (!(userCanEdit('kanban') || userCanEdit('materiales'))) { alert('No tiene permiso para modificar esta ficha.'); return; }
+        const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
+        obra.lineas_toma = obra.lineas_toma || [];
+        fn(obra);
+        inyectarObraEnDataset(obra); guardarDatosEnLocalStorage(); refrescarTrasCambioFicha(obra);
+    }
+    const nuevoIdToma = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    function addLineaToma(id_ot) {
+        const oca = (mapDatasetToObras()[id_ot] || {}).origen === 'OCA';
+        const texto = (prompt(oca ? 'Punto a resolver (defecto):' : 'Articulo vendido:') || '').trim(); if (!texto) return;
+        const articulo = oca ? (prompt('Articulo para resolver este defecto:') || '').trim() : '';
+        editarObraToma(id_ot, o => o.lineas_toma.push({ id: nuevoIdToma('L'), texto: texto.replace(/[<>]/g, ''), articulo: articulo.replace(/[<>]/g, ''), materiales: [] }));
+    }
+    function delLineaToma(id_ot, lid) {
+        if (!confirm('¿Eliminar esta linea y sus materiales?')) return;
+        editarObraToma(id_ot, o => { o.lineas_toma = o.lineas_toma.filter(l => l.id !== lid); });
+    }
+    function addMaterialToma(id_ot, lid) {
+        const nombre = (prompt('Material necesario:') || '').trim(); if (!nombre) return;
+        const cantidad = (prompt('Cantidad:', '1') || '1').trim();
+        editarObraToma(id_ot, o => { const l = o.lineas_toma.find(x => x.id === lid); if (l) (l.materiales = l.materiales || []).push({ id: nuevoIdToma('M'), nombre: nombre.replace(/[<>]/g, ''), cantidad: cantidad.replace(/[<>]/g, ''), pedido: '' }); });
+    }
+    function delMaterialToma(id_ot, lid, mid) {
+        editarObraToma(id_ot, o => { const l = o.lineas_toma.find(x => x.id === lid); if (l) l.materiales = l.materiales.filter(m => m.id !== mid); });
+    }
+    function generarPedidoDesdeMateriales(id_ot) {
+        const sel = [...document.querySelectorAll('.mp-chk-' + id_ot)].filter(c => c.checked).map(c => c.value);
+        const prov = (document.getElementById('mp-prov-' + id_ot) || {}).value;
+        if (!prov) { alert('Seleccione un proveedor homologado.'); return; }
+        if (!sel.length) { alert('Marque al menos un material.'); return; }
+        editarObraToma(id_ot, o => {
+            const d = new Date(), z = n => String(n).padStart(2, '0');
+            const f = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
+            o.pedidos = o.pedidos || [];
+            let idp = `${prov}, ${id_ot}, ${f}`, k = 2;
+            while (o.pedidos.some(p => p.id_pedido === idp)) idp = `${prov}, ${id_ot}, ${f} (${k++})`;
+            const ped = { id_pedido: idp, fecha_pedido: f, email_proveedor: prov, articulos: [] };
+            let n = 0;
+            o.lineas_toma.forEach(l => (l.materiales || []).forEach(m => {
+                if (!m.pedido && sel.includes(m.id)) {
+                    ped.articulos.push({ id: 'ART-' + Date.now().toString().slice(-4) + (n++), nombre: `${m.cantidad} x ${m.nombre} (${l.texto})`, estado: 'PENDIENTE' });
+                    m.pedido = idp;
+                }
+            }));
+            o.pedidos.push(ped);
+        });
+    }
+    function lineasTomaHtml(obra) {
+        const id = obra.id_ot, oca = obra.origen === 'OCA', L = obra.lineas_toma || [], pend = materialesSinPedir(obra);
+        const provs = '<option value="">-- Proveedor --</option>' + (maestros.proveedores || []).map(p => `<option value="${escH(p.nombre)}">${escH(p.nombre)}</option>`).join('');
+        const lineas = L.length ? L.map(l => `
+            <div style="background:var(--panel2); border-radius:4px; padding:4px 6px; margin-bottom:4px; font-size:0.75rem;">
+                <div style="display:flex; gap:6px;"><b style="flex:1;">${escH(l.texto)}${oca && l.articulo ? ' &rarr; ' + escH(l.articulo) : ''}</b>
+                    <button class="danger-btn" style="padding:1px 5px; font-size:0.65rem;" onclick="delLineaToma('${id}','${l.id}')">x</button></div>
+                ${(l.materiales || []).map(m => `<div style="display:flex; gap:6px; align-items:center; margin-left:8px;">
+                    ${m.pedido ? '<span style="color:var(--ok);" title="Pedido">&#10003;</span>' : `<input type="checkbox" class="mp-chk-${id}" value="${m.id}" checked>`}
+                    <span style="flex:1;">${escH(m.cantidad)} x ${escH(m.nombre)}</span>
+                    ${m.pedido ? '<span style="font-size:0.65rem; color:var(--muted);">pedido</span>' : `<button class="danger-btn" style="padding:0 4px; font-size:0.6rem;" onclick="delMaterialToma('${id}','${l.id}','${m.id}')">x</button>`}</div>`).join('')}
+                <button style="padding:1px 6px; font-size:0.68rem; margin:3px 0 0 8px;" onclick="addMaterialToma('${id}','${l.id}')">+ Material</button>
+            </div>`).join('') : '<span style="font-size:0.72rem; color:var(--text-muted); font-style:italic;">Sin lineas</span>';
+        return `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
+            <div style="display:flex; gap:6px; align-items:center; margin-bottom:5px;">
+                <span style="font-size:0.75rem; font-weight:bold; color:var(--muted); text-transform:uppercase;">Origen</span>
+                <select onchange="cambiarOrigenObra('${id}', this.value)" style="padding:2px; font-size:0.75rem; width:auto;">
+                    <option value="VENTA"${oca ? '' : ' selected'}>Venta</option><option value="OCA"${oca ? ' selected' : ''}>OCA (2ª inspeccion)</option></select></div>
+            <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:5px; text-transform:uppercase;">${oca ? 'Puntos a resolver (defecto &rarr; articulo &rarr; materiales)' : 'Articulos vendidos y materiales'}</div>
+            ${lineas}
+            <button style="padding:3px 8px; font-size:0.72rem;" onclick="addLineaToma('${id}')">+ ${oca ? 'Defecto' : 'Articulo'}</button>
+            ${pend.length ? `<div style="margin-top:6px; background:var(--tint-amber); border:1px solid rgba(251,191,36,.5); border-radius:4px; padding:5px 7px; font-size:0.72rem;">
+                <b style="color:var(--warn);">&#9888; ${pend.length} material(es) sin pedir</b>
+                <div style="display:flex; gap:4px; margin-top:4px;"><select id="mp-prov-${id}" style="padding:3px; font-size:0.72rem; flex:1;">${provs}</select>
+                <button class="action-btn" style="padding:3px 8px; font-size:0.72rem;" onclick="generarPedidoDesdeMateriales('${id}')">Generar pedido con los marcados</button></div></div>` : ''}
+        </div>`;
     }
 
     window.onload = function() {
