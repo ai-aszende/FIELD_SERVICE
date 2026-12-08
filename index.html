@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.18.0</title>
+    <title>RMC Field Service - v3.19.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.18.0</span>
+        <span class="version-badge">Version del Software: v3.19.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1802,6 +1802,7 @@
                     <input type="hidden" id="edit-tecnico-index" value="">
                     <div class="form-group"><label>Nombre Tecnico</label><input type="text" id="master-tecnico-nombre" placeholder="Nombre completo"></div>
                     <div class="form-group"><label>Correo Electronico</label><input type="email" id="master-tecnico-email" placeholder="correo@rmc.com"></div>
+                    <div class="form-group"><label>Coste Hora (FH) EUR</label><input type="number" id="master-tecnico-coste" min="0" step="0.01" placeholder="0,00"></div>
                     <div class="form-group"><label>Color Distintivo</label><input type="color" id="master-tecnico-color" value="#E63946" style="width:60px; height:34px; padding:2px; cursor:pointer;"></div>
                     <div class="form-group" style="flex-direction:row; align-items:center; gap:5px; padding-bottom:5px; min-width: 120px;">
                         <input type="checkbox" id="master-tecnico-supervisor" style="width:16px; height:16px; cursor:pointer;">
@@ -1831,6 +1832,7 @@
                     <input type="hidden" id="edit-autonomo-index" value="">
                     <div class="form-group"><label>Nombre Industrial</label><input type="text" id="master-autonomo-nombre" placeholder="Nombre o Empresa"></div>
                     <div class="form-group"><label>Correo Electronico</label><input type="email" id="master-autonomo-email" placeholder="compras@proveedor.com"></div>
+                    <div class="form-group"><label>Coste Hora EUR</label><input type="number" id="master-autonomo-coste" min="0" step="0.01" placeholder="0,00"></div>
                     <div class="form-group"><label>Color Distintivo</label><input type="color" id="master-autonomo-color" value="#FF9F1C" style="width:60px; height:34px; padding:2px; cursor:pointer;"></div>
                     <button id="btn-autonomo-guardar" onclick="addMaster('autonomo')">Anadir Autonomo</button>
                     <button id="btn-autonomo-cancelar" class="secondary-btn" onclick="limpiarFormPersonal('autonomo')" style="display:none;">Cancelar</button>
@@ -6276,7 +6278,36 @@
         }
     }
 
+    // ---------- Valoracion: horas estimadas x coste hora (autonomo asignado / tecnico propio asignado) ----------
+    function tipoUsuarioPersonal() {
+        if (!currentUser) return 'NONE';
+        if (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR') return 'ALL';
+        const v = currentUser.vinculo;
+        if ((maestros.autonomos || []).some(a => a.nombre === v)) return 'AUTONOMO';
+        if ((maestros.tecnicos || []).some(t => t.nombre === v)) return 'TECNICO';
+        return 'NONE';
+    }
+    function aplicarCostesTrabajos(obra) {
+        const ca = ((maestros.autonomos || []).find(a => a.nombre === obra.id_autonomo) || {}).coste_hora || 0;
+        const ct = ((maestros.tecnicos || []).find(t => t.nombre === obra.id_tecnico) || {}).coste_hora || 0;
+        (obra.trabajos_valorados || []).forEach(tv => {
+            if (tv.horas === undefined || tv.horas === null || tv.horas === '') return; // trabajos antiguos: importe manual
+            const h = parseFloat(tv.horas) || 0;
+            tv.importe_autonomo = Math.round(h * ca * 100) / 100;
+            tv.importe_tecnico = Math.round(h * ct * 100) / 100;
+            tv.importe = obra.tipo_personal === 'AUTONOMO' ? tv.importe_autonomo : obra.tipo_personal === 'TECNICO' ? tv.importe_tecnico : 0;
+        });
+    }
+    function guardarHorasTV(id_ot, tvId) {
+        if (tipoUsuarioPersonal() !== 'ALL') { alert('Solo un supervisor o administrador puede valorar los trabajos.'); return; }
+        const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
+        const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId); if (!tv) return;
+        const v = document.getElementById(`horas-tv-${id_ot}-${tvId}`).value;
+        if (v === '') delete tv.horas; else tv.horas = Math.max(0, parseFloat(v) || 0);
+        guardarYRefrescarObra(obra);
+    }
     function sincronizarTrabajosValorados(obra) {
+        aplicarCostesTrabajos(obra);
         let flat = [];
         let total = 0;
         (obra.trabajos_valorados || []).forEach(tv => {
@@ -6315,6 +6346,8 @@
     function generarHtmlTrabajosValorados(obra) {
         asegurarTrabajosValorados(obra);
         const id = obra.id_ot;
+        const tu = tipoUsuarioPersonal(), verAut = tu === 'ALL' || tu === 'AUTONOMO', verTec = tu === 'ALL' || tu === 'TECNICO', verTotal = tu === 'ALL' || tu === obra.tipo_personal;
+        const fmt = n => (Number(n) || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' EUR';
         const bloques = obra.trabajos_valorados.map(tv => {
             const tareasH = (tv.tareas || []).map(t => `
                 <div style="display:flex; align-items:center; gap:4px; margin-bottom:3px; background:var(--panel2); padding:4px; border-radius:4px; border:1px solid var(--line2);">
@@ -6329,9 +6362,16 @@
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                     <span style="font-size:0.75rem; font-weight:bold; color:var(--text);">Trabajo valorado: ${tv.id}${tv.fecha_creacion ? ` <span style="font-weight:normal; color:var(--muted);">(${tv.fecha_creacion})</span>` : ''}</span>
                 </div>
-                <div style="display:flex; align-items:center; gap:6px; margin-bottom:8px;">
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px; font-size:0.75rem;">
+                    <label style="font-weight:bold; color:var(--accent);">Horas estimadas
+                        <input type="number" id="horas-tv-${id}-${tv.id}" value="${tv.horas ?? ''}" min="0" step="0.5" placeholder="0" ${tu === 'ALL' ? '' : 'disabled'} onchange="guardarHorasTV('${id}', '${tv.id}')" style="padding:4px 6px; width:100%;"></label>
+                    <span></span>
+                    ${verAut ? `<div>Importe valorado Autonomos:<br><b>${fmt(tv.importe_autonomo)}</b></div>` : ''}
+                    ${verTec ? `<div>Importe valorado Tecnico propio (FH):<br><b>${fmt(tv.importe_tecnico)}</b></div>` : ''}
+                </div>
+                <div style="display:flex; align-items:center; gap:6px; margin-bottom:8px;${verTotal ? '' : ' display:none;'}">
                     <span style="font-size:0.75rem; font-weight:bold; color:var(--accent); white-space:nowrap;">Importe (EUR):</span>
-                    <input type="number" id="importe-tv-${id}-${tv.id}" value="${tv.importe || ''}" placeholder="0,00" step="0.01" min="0" style="padding:5px 8px; font-size:0.85rem; width:120px; min-width:120px;" onchange="guardarImporteTV('${id}', '${tv.id}', this.value)">
+                    <input type="number" id="importe-tv-${id}-${tv.id}" value="${tv.importe || ''}" ${tv.horas !== undefined && tv.horas !== '' ? 'readonly title="Calculado: horas x coste hora"' : ''} placeholder="0,00" step="0.01" min="0" style="padding:5px 8px; font-size:0.85rem; width:120px; min-width:120px;" onchange="guardarImporteTV('${id}', '${tv.id}', this.value)">
                 </div>
                 <div style="margin-bottom:6px;">${tareasH}</div>
                 <div style="display:flex; gap:4px; margin-bottom:8px;">
@@ -6801,10 +6841,10 @@
             if(!nombre || !email) return alert("Complete los datos requeridos");
 
             if(idxEl.value !== "") {
-                maestros.tecnicos[parseInt(idxEl.value)] = { nombre, email, supervisor: supEl.checked, color: colorEl.value, delegaciones: delArr };
+                maestros.tecnicos[parseInt(idxEl.value)] = { nombre, email, supervisor: supEl.checked, color: colorEl.value, delegaciones: delArr, coste_hora: parseFloat(document.getElementById('master-tecnico-coste').value) || 0 };
             } else {
                 const autoColor = colorEl.value || nextAvailableColor('tecnico');
-                maestros.tecnicos.push({ nombre, email, supervisor: supEl.checked, color: autoColor, delegaciones: delArr });
+                maestros.tecnicos.push({ nombre, email, supervisor: supEl.checked, color: autoColor, delegaciones: delArr, coste_hora: parseFloat(document.getElementById('master-tecnico-coste').value) || 0 });
             }
             limpiarFormPersonal('tecnico');
         } else {
@@ -6818,10 +6858,10 @@
             if(!nombre || !email) return alert("Complete los datos requeridos");
 
             if(idxEl.value !== "") {
-                maestros.autonomos[parseInt(idxEl.value)] = { nombre, email, color: colorEl.value };
+                maestros.autonomos[parseInt(idxEl.value)] = { nombre, email, color: colorEl.value, coste_hora: parseFloat(document.getElementById('master-autonomo-coste').value) || 0 };
             } else {
                 const autoColor = colorEl.value || nextAvailableColor('autonomo');
-                maestros.autonomos.push({ nombre, email, color: autoColor });
+                maestros.autonomos.push({ nombre, email, color: autoColor, coste_hora: parseFloat(document.getElementById('master-autonomo-coste').value) || 0 });
             }
             limpiarFormPersonal('autonomo');
         }
@@ -6835,6 +6875,7 @@
             document.getElementById('edit-tecnico-index').value = idx;
             document.getElementById('master-tecnico-nombre').value = maestros.tecnicos[idx].nombre;
             document.getElementById('master-tecnico-email').value = maestros.tecnicos[idx].email;
+            document.getElementById('master-tecnico-coste').value = maestros.tecnicos[idx].coste_hora || '';
             document.getElementById('master-tecnico-supervisor').checked = !!maestros.tecnicos[idx].supervisor;
             document.getElementById('master-tecnico-color').value = maestros.tecnicos[idx].color || nextAvailableColor('tecnico');
             editingTecnicoDelegaciones = maestros.tecnicos[idx].delegaciones ? [...maestros.tecnicos[idx].delegaciones] : [];
@@ -6846,6 +6887,7 @@
             document.getElementById('edit-autonomo-index').value = idx;
             document.getElementById('master-autonomo-nombre').value = maestros.autonomos[idx].nombre;
             document.getElementById('master-autonomo-email').value = maestros.autonomos[idx].email;
+            document.getElementById('master-autonomo-coste').value = maestros.autonomos[idx].coste_hora || '';
             document.getElementById('master-autonomo-color').value = maestros.autonomos[idx].color || nextAvailableColor('autonomo');
             document.getElementById('btn-autonomo-guardar').innerText = "Guardar Cambios";
             document.getElementById('btn-autonomo-cancelar').style.display = "inline-block";
@@ -6857,6 +6899,7 @@
             document.getElementById('edit-tecnico-index').value = "";
             document.getElementById('master-tecnico-nombre').value = "";
             document.getElementById('master-tecnico-email').value = "";
+            document.getElementById('master-tecnico-coste').value = "";
             document.getElementById('master-tecnico-color').value = "#E63946";
             document.getElementById('master-tecnico-supervisor').checked = false;
             editingTecnicoDelegaciones = [];
@@ -6868,6 +6911,7 @@
             document.getElementById('edit-autonomo-index').value = "";
             document.getElementById('master-autonomo-nombre').value = "";
             document.getElementById('master-autonomo-email').value = "";
+            document.getElementById('master-autonomo-coste').value = "";
             document.getElementById('master-autonomo-color').value = "#FF9F1C";
             document.getElementById('btn-autonomo-guardar').innerText = "Anadir Autonomo";
             document.getElementById('btn-autonomo-cancelar').style.display = "none";
@@ -6985,6 +7029,7 @@
             }
         });
         Object.values(obras).forEach(o => asegurarTrabajosValorados(o));
+        Object.values(obras).forEach(o => { if ((o.trabajos_valorados || []).some(tv => tv.horas !== undefined && tv.horas !== '')) { aplicarCostesTrabajos(o); o.importe_trabajos = o.trabajos_valorados.reduce((t, tv) => t + (parseFloat(tv.importe) || 0), 0); } });
         return obras;
     }
 
@@ -8011,7 +8056,7 @@
     ];
     const XL_COLS_TRA = [
         { h: 'OT', k: 'id_ot' }, { h: 'Trabajo', k: 'id_trabajo' }, { h: 'Fecha creacion trabajo', k: 'fecha_creacion' },
-        { h: 'Tarea ID', k: 'tarea_id' }, { h: 'Tarea', k: 'tarea' }, { h: 'Importe trabajo', k: 'importe' },
+        { h: 'Tarea ID', k: 'tarea_id' }, { h: 'Tarea', k: 'tarea' }, { h: 'Importe trabajo', k: 'importe' }, { h: 'Horas estimadas', k: 'horas' },
         { h: 'Pedido autonomo fecha', k: 'lanzado_autonomo_fecha' }, { h: 'Pedido autonomo nombre', k: 'lanzado_autonomo_nombre' },
         { h: 'FH fecha', k: 'lanzado_fh_fecha' }, { h: 'FH nombre', k: 'lanzado_fh_nombre' }
     ];
@@ -8052,7 +8097,7 @@
                 tareas.forEach((t, i) => fTra.push([o.id_ot, tv.id || '',
                     // Los datos del trabajo (y su importe) solo en la primera fila para que al sumar la columna no se duplique.
                     i === 0 ? (tv.fecha_creacion || '') : '', t ? (t.id || '') : '', t ? (t.descripcion || '') : '',
-                    i === 0 ? (Number(tv.importe) || 0) : '',
+                    i === 0 ? (Number(tv.importe) || 0) : '', i === 0 ? (tv.horas ?? '') : '',
                     i === 0 ? (tv.lanzado_autonomo_fecha || '') : '', i === 0 ? (tv.lanzado_autonomo_nombre || '') : '',
                     i === 0 ? (tv.lanzado_fh_fecha || '') : '', i === 0 ? (tv.lanzado_fh_nombre || '') : '']));
             });
@@ -8066,7 +8111,7 @@
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_OT, fOts, [12, 36, 16, 12, 22, 22, 30, 12, 12, 12, 18, 12, 18, 12, 12, 12, 13, 13, 13, 13, 13, 36, 14, 12, 12, 18, 22, 30, 40, 26, 14, 36, 12, 18, 18, 18]), 'OTs');
         XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_PED, fPed, [12, 16, 18, 28, 18, 14, 34, 14, 18]), 'Pedidos');
-        XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_TRA, fTra, [12, 12, 14, 12, 40, 12, 18, 22, 18, 22]), 'Trabajos valorados');
+        XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_TRA, fTra, [12, 12, 14, 12, 40, 12, 12, 18, 22, 18, 22]), 'Trabajos valorados');
         if (USE_SUPABASE) {
             let tablas;
             try { tablas = await leerTodasLasTablasSupabase(); }
@@ -8319,6 +8364,7 @@
                 const n = typeof f.importe === 'number' ? f.importe : xlNumero(f.importe);
                 if (isNaN(n) || n < 0) aviso(`Trabajos fila ${f._fila}: importe no valido (${xlTxt(f.importe)}).`); else tv.importe = Math.round(n * 100) / 100;
             }
+            if ('horas' in f && String(f.horas).trim() !== '') { const h = typeof f.horas === 'number' ? f.horas : xlNumero(f.horas); if (isNaN(h) || h < 0) aviso(`Trabajos fila ${f._fila}: horas no validas.`); else tv.horas = h; }
             ['lanzado_autonomo_fecha', 'lanzado_autonomo_nombre', 'lanzado_fh_fecha', 'lanzado_fh_nombre'].forEach(k => {
                 if (k in f && String(f[k]).trim() !== '') tv[k] = xlTxt(f[k]);
             });
