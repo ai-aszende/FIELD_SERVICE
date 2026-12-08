@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.17.0</title>
+    <title>RMC Field Service - v3.17.1</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.17.0</span>
+        <span class="version-badge">Version del Software: v3.17.1</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -4385,6 +4385,7 @@
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
         if(!obra) return;
+        if (campo === 'toma_datos_realizada' && !puedeGestionarToma(obra)) { alert('Solo el tecnico al que se lanzo la toma de datos, un supervisor o un administrador pueden marcarla como realizada.'); renderKanban(); return; }
         obra[campo] = valor;
 
         // Mejora: al completar la toma de datos, la ficha vuelve a su columna de origen
@@ -4439,6 +4440,8 @@
             return t.delegaciones && t.delegaciones.includes(obra.delegacion);
         });
 
+        let tecnico = maestros.tecnicos.find(t => t.nombre === obra.toma_datos_destinatario);
+        if (!tecnico) {
         const opciones = tecnicosDelegacion.map(t => t.nombre);
         if (opciones.length === 0) return alert("No hay tecnicos o supervisores asignados a la delegacion " + (obra.delegacion || "") + ".");
         
@@ -4451,7 +4454,8 @@
         const idx = parseInt(seleccion) - 1;
         if (isNaN(idx) || !opciones[idx]) return alert("Seleccion no valida.");
         
-        const tecnico = tecnicosDelegacion[idx];
+        tecnico = tecnicosDelegacion[idx];
+        }
         const emailDestino = tecnico.email;
         
         const tareasStr = (obra.tareas_valoradas || []).map(t => `- ${t.descripcion}`).join('\n');
@@ -8431,6 +8435,28 @@
             o.pedidos.push(ped);
         });
     }
+    // ---------- Toma de datos lanzada A: quien la ve y la realiza (tecnicos propios o supervisor) ----------
+    function puedeGestionarToma(obra) {
+        if (!currentUser) return false;
+        if (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR') return true;
+        return !!currentUser.vinculo && currentUser.vinculo === obra.toma_datos_destinatario;
+    }
+    function destinatarioTomaHtml(obra) {
+        const sel = obra.toma_datos_destinatario || '';
+        const edita = currentUser && (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR');
+        let cand = maestros.tecnicos.filter(t => !obra.delegacion || (t.delegaciones || []).includes(obra.delegacion) || t.nombre === sel);
+        const ops = '<option value="">-- Sin asignar --</option>' + cand.map(t => `<option value="${escH(t.nombre)}"${t.nombre === sel ? ' selected' : ''}>${escH(t.nombre)}</option>`).join('');
+        return `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
+            <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:4px; text-transform:uppercase;">Toma de datos lanzada a</div>
+            ${edita ? `<select onchange="asignarDestinatarioToma('${obra.id_ot}', this.value)" style="padding:3px; font-size:0.75rem; width:100%;">${ops}</select>
+            <div style="font-size:0.65rem; color:var(--text-muted); margin-top:2px;">Tecnico propio o supervisor. Ademas de supervisores y administradores, solo esta persona ve y puede realizar esta toma de datos.</div>`
+            : `<b style="font-size:0.8rem;">${escH(sel) || 'Sin asignar'}</b>`}
+        </div>`;
+    }
+    function asignarDestinatarioToma(id_ot, v) {
+        if (!currentUser || !(currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR')) { alert('Solo un supervisor o administrador puede cambiarlo.'); return; }
+        editarObraToma(id_ot, o => { o.toma_datos_destinatario = v; });
+    }
     function materialesDeLinea(l) { return (l.materiales || []).concat(...(l.articulos || []).map(a => a.materiales || [])); }
     function defectosSinArticulo(obra) { return obra.origen === 'OCA' ? (obra.lineas_toma || []).filter(l => !(l.articulos || []).length) : []; }
     function normalizarLineasToma(obra) {
@@ -8511,7 +8537,7 @@
                 ${arts}${l.materiales.map(m => mat(l.id, '', m)).join('')}
                 ${oca ? btn('+ Articulo', `addArticuloToma('${id}','${l.id}')`) : btn('+ Material', `addMaterialToma('${id}','${l.id}')`)}</div>`;
         }).join('') : '<span style="font-size:0.72rem; color:var(--text-muted); font-style:italic;">Sin lineas</span>';
-        return documentosTomaHtml(obra) + `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
+        return documentosTomaHtml(obra) + destinatarioTomaHtml(obra) + `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
             <div style="display:flex; gap:6px; align-items:center; margin-bottom:5px;">
                 <span style="font-size:0.75rem; font-weight:bold; color:var(--muted); text-transform:uppercase;">Origen</span>
                 <select onchange="cambiarOrigenObra('${id}', this.value)" style="padding:2px; font-size:0.75rem; width:auto;">
