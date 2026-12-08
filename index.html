@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.16.1</title>
+    <title>RMC Field Service - v3.17.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.16.1</span>
+        <span class="version-badge">Version del Software: v3.17.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1734,6 +1734,8 @@
                     <th class="sortable-th" onclick="ordenarTomasPendientes('toma_datos_fecha_solicitud')">Fecha Solicitud<span id="sort-icon-toma_datos_fecha_solicitud" class="sort-icon"></span></th>
                     <th class="sortable-th" onclick="ordenarTomasPendientes('fecha_segunda_inspeccion')">Fecha 2da Insp.<span id="sort-icon-fecha_segunda_inspeccion" class="sort-icon"></span></th>
                     <th class="sortable-th" onclick="ordenarTomasPendientes('fecha_compromiso')">Fecha Compromiso<span id="sort-icon-fecha_compromiso" class="sort-icon"></span></th>
+                    <th>Tecnico asignado</th>
+                    <th>Dias restantes</th>
                     <th>Acciones</th>
                 </tr>
             </thead>
@@ -2130,6 +2132,7 @@
             return t > 0 && ok;
         } },
         operario_fecha_inicio: { txt: 'Operario asignado y fecha de inicio informada', ok: o => !!((o.id_tecnico || o.id_autonomo) && o.fecha_inicio) },
+        articulos_definidos: { txt: 'Todos los defectos tienen articulo definido', ok: o => defectosSinArticulo(o).length === 0 },
         materiales_pedidos: { txt: 'Todos los materiales de la toma de datos pedidos', ok: o => materialesSinPedir(o).length === 0 },
         documentacion_firmada: { txt: 'Documentacion de cierre firmada', ok: o => !!o.documentacion_firmada }
     };
@@ -2142,7 +2145,7 @@
             { id: 'TOMA_DATOS', activa: true, condicion: 'siempre', requisitos: [] },
             { id: 'INGENIERIA', activa: true, condicion: 'ingenieria', requisitos: [] },
             { id: 'MATERIAL_SOLICITADO', activa: true, condicion: 'siempre', requisitos: [] },
-            { id: 'MATERIALES_PENDIENTES', activa: true, condicion: 'siempre', requisitos: ['pedido_lanzado', 'materiales_pedidos'] },
+            { id: 'MATERIALES_PENDIENTES', activa: true, condicion: 'siempre', requisitos: ['pedido_lanzado', 'articulos_definidos', 'materiales_pedidos'] },
             { id: 'PLANIFICAR_REALIZACION', activa: true, condicion: 'siempre', requisitos: ['material_recibido'] },
             { id: 'TRABAJOS_PLANIFICADOS', activa: true, condicion: 'autonomo', requisitos: ['operario_fecha_inicio'] },
             { id: 'ASIGNADA', activa: true, condicion: 'tecnico', requisitos: ['operario_fecha_inicio'] },
@@ -2401,15 +2404,7 @@
 
         let result = obras.slice();
 
-        if (currentUser.perfil === 'SUPERVISOR') {
-            // El supervisor ve todas las fichas de las delegaciones a las que esta asignado
-            const tecnicoAsociado = maestros.tecnicos.find(t => t.nombre === currentUser.vinculo);
-            if (!tecnicoAsociado || !tecnicoAsociado.delegaciones || tecnicoAsociado.delegaciones.length === 0) {
-                if (!currentUser.delegacion) return [];
-                return result.filter(o => o.delegacion === currentUser.delegacion);
-            }
-            return result.filter(o => tecnicoAsociado.delegaciones.includes(o.delegacion));
-        }
+        if (currentUser.perfil === 'SUPERVISOR') return obras; // el supervisor ve todo (y puede ser tecnico asignado)
 
         // Operarios solo ven los trabajos OT o Tomas de datos en las que estan imputados
         if (currentUser.vinculo) {
@@ -4077,6 +4072,17 @@
                         <span>Contenedor: ${p.id_pedido}</span>
                     </div>
                     <div style="font-size:0.75rem; margin-bottom:4px; color:var(--muted);">Prov: <b>${p.email_proveedor}</b></div>
+                    ${p.lanzado_fecha ? `
+                    <div style="font-size:0.7rem; color:var(--muted); font-style:italic; padding:3px 0;">Pedido lanzado: no se pueden anadir mas articulos. Para materiales adicionales cree un nuevo pedido.</div>
+                    ` : `
+                    <div style="display:flex; gap:3px;">
+                        <input type="text" placeholder="Anadir articulo..." id="add-art-name-${obra.id_ot}-${p.id_pedido}" style="padding:3px; font-size:0.7rem;" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarArticuloAPedido('${obra.id_ot}', '${p.id_pedido}');}">
+                        <button style="padding:2px 6px; font-size:0.7rem;" onclick="agregarArticuloAPedido('${obra.id_ot}', '${p.id_pedido}')">+</button>
+                    </div>
+                    `}
+                    <table class="card-table">
+                        ${filasArt}
+                    </table>
                     <div id="lanzar-pedido-step1-${obra.id_ot}-${p.id_pedido}" style="margin-bottom:6px;">
                         <div class="acciones-seccion fila">
                             <button class="email-btn" style="flex:1 1 100%; font-size:0.72rem; padding:4px; margin-top:0;" onclick="enviarPedidoAProveedor('${obra.id_ot}', '${p.id_pedido}')">&#9993; ENVIAR PEDIDO A PROVEEDOR</button>
@@ -4086,17 +4092,6 @@
                         </div>
                         ${p.lanzado_fecha ? `<div><span class="marca-lanzado">&#10003; PEDIDO LANZADO: ${p.lanzado_fecha}</span></div>` : ''}
                     </div>
-                    <table class="card-table">
-                        ${filasArt}
-                    </table>
-                    ${p.lanzado_fecha ? `
-                    <div style="font-size:0.7rem; color:var(--muted); font-style:italic; padding:3px 0;">Pedido lanzado: no se pueden anadir mas articulos. Para materiales adicionales cree un nuevo pedido.</div>
-                    ` : `
-                    <div style="display:flex; gap:3px;">
-                        <input type="text" placeholder="Anadir articulo..." id="add-art-name-${obra.id_ot}-${p.id_pedido}" style="padding:3px; font-size:0.7rem;" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarArticuloAPedido('${obra.id_ot}', '${p.id_pedido}');}">
-                        <button style="padding:2px 6px; font-size:0.7rem;" onclick="agregarArticuloAPedido('${obra.id_ot}', '${p.id_pedido}')">+</button>
-                    </div>
-                    `}
                 </div>
             `;
         }).join('');
@@ -4591,7 +4586,7 @@
         });
 
         if(lista.length === 0) {
-            container.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px; color:var(--text-muted);">No hay tomas de datos pendientes de realizar.</td></tr>';
+            container.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:var(--text-muted);">No hay tomas de datos pendientes de realizar.</td></tr>';
             return;
         }
 
@@ -4604,6 +4599,8 @@
                 <td>${o.toma_datos_fecha_solicitud}</td>
                 <td>${o.fecha_segunda_inspeccion || '-'}</td>
                 <td><span style="color:var(--bad); font-weight:bold;">${o.fecha_compromiso || '-'}</span></td>
+                <td>${escH(o.id_tecnico || o.id_autonomo || 'Sin asignar')}</td>
+                <td>${diasRestantesHtml(o)}</td>
                 <td>
                     <div style="display:flex; gap:5px;">
                         <button class="action-btn" style="padding:4px 8px; font-size:0.7rem; background:#e74c3c; margin:0;" onclick="reclamarTomaDatos('${o.id_ot}')">Reclamar</button>
@@ -4611,6 +4608,8 @@
                     </div>
                 </td>
             `;
+            tr.style.cursor = 'pointer'; tr.title = 'Clic para definir defectos y articulos';
+            tr.onclick = ev => { if (!ev.target.closest('button')) abrirModalToma(o.id_ot); };
             container.appendChild(tr);
         });
     }
@@ -8390,40 +8389,29 @@
     }
 
     // ---------- Lineas de toma de datos (defectos de OCA / articulos vendidos) con sus materiales ----------
-    function materialesSinPedir(obra) {
-        const r = [];
-        (obra.lineas_toma || []).forEach(l => (l.materiales || []).forEach(m => { if (!m.pedido) r.push(m); }));
-        return r;
-    }
+    function materialesSinPedir(obra) { const r = []; (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { if (!m.pedido) r.push(m); })); return r; }
     function editarObraToma(id_ot, fn) {
         if (!(userCanEdit('kanban') || userCanEdit('materiales'))) { alert('No tiene permiso para modificar esta ficha.'); return; }
         const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
         obra.lineas_toma = obra.lineas_toma || [];
+        normalizarLineasToma(obra);
         fn(obra);
-        inyectarObraEnDataset(obra); guardarDatosEnLocalStorage(); refrescarTrasCambioFicha(obra);
+        inyectarObraEnDataset(obra); guardarDatosEnLocalStorage(); refrescarTrasCambioFicha(obra); renderModalToma();
     }
     const nuevoIdToma = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
     function addLineaToma(id_ot) {
         const oca = (mapDatasetToObras()[id_ot] || {}).origen === 'OCA';
         const texto = (prompt(oca ? 'Punto a resolver (defecto):' : 'Articulo vendido:') || '').trim(); if (!texto) return;
-        const articulo = oca ? (prompt('Articulo para resolver este defecto:') || '').trim() : '';
-        editarObraToma(id_ot, o => o.lineas_toma.push({ id: nuevoIdToma('L'), texto: texto.replace(/[<>]/g, ''), articulo: articulo.replace(/[<>]/g, ''), materiales: [] }));
+        editarObraToma(id_ot, o => o.lineas_toma.push({ id: nuevoIdToma('L'), texto: texto.replace(/[<>]/g, ''), articulos: [], materiales: [] }));
     }
     function delLineaToma(id_ot, lid) {
         if (!confirm('¿Eliminar esta linea y sus materiales?')) return;
         editarObraToma(id_ot, o => { o.lineas_toma = o.lineas_toma.filter(l => l.id !== lid); });
     }
-    function addMaterialToma(id_ot, lid) {
-        const nombre = (prompt('Material necesario:') || '').trim(); if (!nombre) return;
-        const cantidad = (prompt('Cantidad:', '1') || '1').trim();
-        editarObraToma(id_ot, o => { const l = o.lineas_toma.find(x => x.id === lid); if (l) (l.materiales = l.materiales || []).push({ id: nuevoIdToma('M'), nombre: nombre.replace(/[<>]/g, ''), cantidad: cantidad.replace(/[<>]/g, ''), pedido: '' }); });
-    }
-    function delMaterialToma(id_ot, lid, mid) {
-        editarObraToma(id_ot, o => { const l = o.lineas_toma.find(x => x.id === lid); if (l) l.materiales = l.materiales.filter(m => m.id !== mid); });
-    }
     function generarPedidoDesdeMateriales(id_ot) {
-        const sel = [...document.querySelectorAll('.mp-chk-' + id_ot)].filter(c => c.checked).map(c => c.value);
-        const prov = (document.getElementById('mp-prov-' + id_ot) || {}).value;
+        const raiz = document.getElementById('modal-toma') || document;
+        const sel = [...raiz.querySelectorAll('.mp-chk-' + id_ot)].filter(c => c.checked).map(c => c.value);
+        const prov = (raiz.querySelector('#mp-prov-' + id_ot) || {}).value;
         if (!prov) { alert('Seleccione un proveedor homologado.'); return; }
         if (!sel.length) { alert('Marque al menos un material.'); return; }
         editarObraToma(id_ot, o => {
@@ -8434,7 +8422,7 @@
             while (o.pedidos.some(p => p.id_pedido === idp)) idp = `${prov}, ${id_ot}, ${f} (${k++})`;
             const ped = { id_pedido: idp, fecha_pedido: f, email_proveedor: prov, articulos: [] };
             let n = 0;
-            o.lineas_toma.forEach(l => (l.materiales || []).forEach(m => {
+            o.lineas_toma.forEach(l => materialesDeLinea(l).forEach(m => {
                 if (!m.pedido && sel.includes(m.id)) {
                     ped.articulos.push({ id: 'ART-' + Date.now().toString().slice(-4) + (n++), nombre: `${m.cantidad} x ${m.nombre} (${l.texto})`, estado: 'PENDIENTE' });
                     m.pedido = idp;
@@ -8443,25 +8431,93 @@
             o.pedidos.push(ped);
         });
     }
+    function materialesDeLinea(l) { return (l.materiales || []).concat(...(l.articulos || []).map(a => a.materiales || [])); }
+    function defectosSinArticulo(obra) { return obra.origen === 'OCA' ? (obra.lineas_toma || []).filter(l => !(l.articulos || []).length) : []; }
+    function normalizarLineasToma(obra) {
+        (obra.lineas_toma = obra.lineas_toma || []).forEach(l => {
+            if (!l.articulos) { l.articulos = []; if (l.articulo) { l.articulos.push({ id: nuevoIdToma('A'), nombre: l.articulo, materiales: l.materiales || [] }); l.materiales = []; } }
+            delete l.articulo; l.materiales = l.materiales || [];
+        });
+    }
+    function diasRestantesHtml(o) {
+        const f = (o.origen === 'OCA' ? o.fecha_segunda_inspeccion : o.fecha_compromiso) || o.fecha_compromiso || o.fecha_segunda_inspeccion;
+        if (!f) return '-';
+        const d = Math.round((new Date(f.slice(0, 10) + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000);
+        const c = d < 0 ? 'var(--bad)' : d <= 3 ? 'var(--warn)' : 'var(--ok)';
+        return `<b style="color:${c};">${d < 0 ? 'Vencida (' + (-d) + ' d)' : d + ' d'}</b>`;
+    }
+    function addMaterialToma(id_ot, lid, aid) {
+        const nombre = (prompt('Material necesario:') || '').trim(); if (!nombre) return;
+        const cantidad = (prompt('Cantidad:', '1') || '1').trim();
+        editarObraToma(id_ot, o => {
+            const l = o.lineas_toma.find(x => x.id === lid); if (!l) return;
+            const dest = aid ? (l.articulos.find(a => a.id === aid) || l) : l;
+            (dest.materiales = dest.materiales || []).push({ id: nuevoIdToma('M'), nombre: nombre.replace(/[<>]/g, ''), cantidad: cantidad.replace(/[<>]/g, ''), pedido: '' });
+        });
+    }
+    function delMaterialToma(id_ot, lid, mid, aid) {
+        editarObraToma(id_ot, o => {
+            const l = o.lineas_toma.find(x => x.id === lid); if (!l) return;
+            const dest = aid ? (l.articulos.find(a => a.id === aid) || l) : l;
+            dest.materiales = (dest.materiales || []).filter(m => m.id !== mid);
+        });
+    }
+    function addArticuloToma(id_ot, lid) {
+        const nombre = (prompt('Articulo vendido para este defecto:') || '').trim(); if (!nombre) return;
+        editarObraToma(id_ot, o => { const l = o.lineas_toma.find(x => x.id === lid); if (l) l.articulos.push({ id: nuevoIdToma('A'), nombre: nombre.replace(/[<>]/g, ''), materiales: [] }); });
+    }
+    function delArticuloToma(id_ot, lid, aid) {
+        if (!confirm('¿Eliminar este articulo y sus materiales?')) return;
+        editarObraToma(id_ot, o => { const l = o.lineas_toma.find(x => x.id === lid); if (l) l.articulos = l.articulos.filter(a => a.id !== aid); });
+    }
+    // ---------- Ventana emergente de la toma de datos (clic en una fila) ----------
+    function abrirModalToma(id_ot) {
+        cerrarModalToma(true);
+        const d = document.createElement('div'); d.id = 'modal-toma'; d.dataset.ot = id_ot;
+        d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2000;display:flex;align-items:center;justify-content:center;padding:12px;';
+        d.innerHTML = '<div id="modal-toma-box" style="background:var(--pop);color:var(--text);border:1px solid var(--border);border-radius:10px;max-width:720px;width:100%;max-height:90vh;overflow:auto;padding:14px;"></div>';
+        document.body.appendChild(d); renderModalToma();
+    }
+    function renderModalToma() {
+        const d = document.getElementById('modal-toma'); if (!d) return;
+        const o = mapDatasetToObras()[d.dataset.ot]; if (!o) { cerrarModalToma(true); return; }
+        document.getElementById('modal-toma-box').innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;"><b>OT ${o.id_ot} &middot; ${escH(o.direccion)} &middot; ${diasRestantesHtml(o)}</b><button onclick="cerrarModalToma()">Cerrar</button></div>` + lineasTomaHtml(o);
+    }
+    function cerrarModalToma(forzar) {
+        const d = document.getElementById('modal-toma'); if (!d) return;
+        if (!forzar) {
+            const o = mapDatasetToObras()[d.dataset.ot], f = o ? defectosSinArticulo(o).length : 0;
+            if (f && !confirm(`Faltan articulos por definir en ${f} defecto(s). Los cambios ya estan guardados y se lo recordaremos al solicitar materiales.\n\n¿Cerrar de todos modos?`)) return;
+        }
+        d.remove();
+    }
     function lineasTomaHtml(obra) {
-        const id = obra.id_ot, oca = obra.origen === 'OCA', L = obra.lineas_toma || [], pend = materialesSinPedir(obra);
+        normalizarLineasToma(obra);
+        const id = obra.id_ot, oca = obra.origen === 'OCA', L = obra.lineas_toma, pend = materialesSinPedir(obra), sinArt = defectosSinArticulo(obra);
         const provs = '<option value="">-- Proveedor --</option>' + (maestros.proveedores || []).map(p => `<option value="${escH(p.nombre)}">${escH(p.nombre)}</option>`).join('');
-        const lineas = L.length ? L.map(l => `
-            <div style="background:var(--panel2); border-radius:4px; padding:4px 6px; margin-bottom:4px; font-size:0.75rem;">
-                <div style="display:flex; gap:6px;"><b style="flex:1;">${escH(l.texto)}${oca && l.articulo ? ' &rarr; ' + escH(l.articulo) : ''}</b>
+        const mat = (lid, aid, m) => `<div style="display:flex; gap:6px; align-items:center; margin-left:${aid ? 18 : 8}px;">
+            ${m.pedido ? '<span style="color:var(--ok);" title="Pedido">&#10003;</span>' : `<input type="checkbox" class="mp-chk-${id}" value="${m.id}" checked>`}
+            <span style="flex:1;">${escH(m.cantidad)} x ${escH(m.nombre)}</span>
+            ${m.pedido ? '<span style="font-size:0.65rem; color:var(--muted);">pedido</span>' : `<button class="danger-btn" style="padding:0 4px; font-size:0.6rem;" onclick="delMaterialToma('${id}','${lid}','${m.id}','${aid || ''}')">x</button>`}</div>`;
+        const btn = (txt, js) => `<button style="padding:1px 6px; font-size:0.68rem; margin:3px 0 0 8px;" onclick="${js}">${txt}</button>`;
+        const lineas = L.length ? L.map(l => {
+            const dot = oca ? `<span title="${l.articulos.length ? 'Articulo definido' : 'Falta definir articulo'}" style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${l.articulos.length ? '#2ecc71' : '#e74c3c'};flex:0 0 auto;margin-top:2px;"></span>` : '';
+            const arts = oca ? l.articulos.map(a => `<div style="margin-left:8px; border-left:2px solid var(--border); padding-left:6px; margin-top:3px;">
+                <div style="display:flex; gap:6px;"><span style="flex:1;">&rarr; <b>${escH(a.nombre)}</b></span><button class="danger-btn" style="padding:0 4px; font-size:0.6rem;" onclick="delArticuloToma('${id}','${l.id}','${a.id}')">x</button></div>
+                ${(a.materiales || []).map(m => mat(l.id, a.id, m)).join('')}${btn('+ Material', `addMaterialToma('${id}','${l.id}','${a.id}')`)}</div>`).join('') : '';
+            return `<div style="background:var(--panel2); border-radius:4px; padding:4px 6px; margin-bottom:4px; font-size:0.75rem;">
+                <div style="display:flex; gap:6px; align-items:flex-start;">${dot}<b style="flex:1;">${escH(l.texto)}</b>
                     <button class="danger-btn" style="padding:1px 5px; font-size:0.65rem;" onclick="delLineaToma('${id}','${l.id}')">x</button></div>
-                ${(l.materiales || []).map(m => `<div style="display:flex; gap:6px; align-items:center; margin-left:8px;">
-                    ${m.pedido ? '<span style="color:var(--ok);" title="Pedido">&#10003;</span>' : `<input type="checkbox" class="mp-chk-${id}" value="${m.id}" checked>`}
-                    <span style="flex:1;">${escH(m.cantidad)} x ${escH(m.nombre)}</span>
-                    ${m.pedido ? '<span style="font-size:0.65rem; color:var(--muted);">pedido</span>' : `<button class="danger-btn" style="padding:0 4px; font-size:0.6rem;" onclick="delMaterialToma('${id}','${l.id}','${m.id}')">x</button>`}</div>`).join('')}
-                <button style="padding:1px 6px; font-size:0.68rem; margin:3px 0 0 8px;" onclick="addMaterialToma('${id}','${l.id}')">+ Material</button>
-            </div>`).join('') : '<span style="font-size:0.72rem; color:var(--text-muted); font-style:italic;">Sin lineas</span>';
+                ${arts}${l.materiales.map(m => mat(l.id, '', m)).join('')}
+                ${oca ? btn('+ Articulo', `addArticuloToma('${id}','${l.id}')`) : btn('+ Material', `addMaterialToma('${id}','${l.id}')`)}</div>`;
+        }).join('') : '<span style="font-size:0.72rem; color:var(--text-muted); font-style:italic;">Sin lineas</span>';
         return documentosTomaHtml(obra) + `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
             <div style="display:flex; gap:6px; align-items:center; margin-bottom:5px;">
                 <span style="font-size:0.75rem; font-weight:bold; color:var(--muted); text-transform:uppercase;">Origen</span>
                 <select onchange="cambiarOrigenObra('${id}', this.value)" style="padding:2px; font-size:0.75rem; width:auto;">
                     <option value="VENTA"${oca ? '' : ' selected'}>Venta</option><option value="OCA"${oca ? ' selected' : ''}>OCA (2ª inspeccion)</option></select></div>
-            <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:5px; text-transform:uppercase;">${oca ? 'Puntos a resolver (defecto &rarr; articulo &rarr; materiales)' : 'Articulos vendidos y materiales'}</div>
+            <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:5px; text-transform:uppercase;">${oca ? 'Defecto &rarr; articulo &rarr; materiales' : 'Articulos vendidos y materiales'}</div>
+            ${sinArt.length ? `<div style="margin-bottom:5px; background:rgba(231,76,60,.15); border:1px solid #e74c3c; border-radius:4px; padding:4px 7px; font-size:0.72rem;"><b>&#9888; ${sinArt.length} defecto(s) sin articulo definido</b></div>` : ''}
             ${lineas}
             <button style="padding:3px 8px; font-size:0.72rem;" onclick="addLineaToma('${id}')">+ ${oca ? 'Defecto' : 'Articulo'}</button>
             ${pend.length ? `<div style="margin-top:6px; background:var(--tint-amber); border:1px solid rgba(251,191,36,.5); border-radius:4px; padding:5px 7px; font-size:0.72rem;">
