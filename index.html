@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.17.1</title>
+    <title>RMC Field Service - v3.18.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.17.1</span>
+        <span class="version-badge">Version del Software: v3.18.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -4273,6 +4273,7 @@
 
             <div class="card-section sec-documental" data-sec="documental">
                 <div class="section-title"><span class="sec-icon">&#128193;</span>Gestion Documental</div>
+                ${documentosTomaHtml(obra, DRIVE_DOCS_FIN, 'Documentos finales (Google Drive)')}
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                     <label style="font-size:0.8rem; font-weight:bold; color:var(--text); display:flex; align-items:center; gap:6px; cursor:pointer;">
                         <input type="checkbox" ${obra.documentacion_firmada?'checked':''} onchange="toggleDocumentacionFirmada('${obra.id_ot}', this.checked)" style="width:16px; height:16px; cursor:pointer;">
@@ -4429,7 +4430,7 @@
         }
     }
 
-    function lanzarTomaDatos(id_ot) {
+    async function lanzarTomaDatos(id_ot) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
         if(!obra) return;
@@ -4479,6 +4480,7 @@
                 + adjuntosLanzamiento.map((a, i) => `  ${i+1}. ${normalizarAdjunto(a).nombre}`).join('\n');
         }
 
+        const enlacesDrive = await enlacesDocumentosTexto(obra, ['toma_datos', 'inspeccion_periodica', 'presupuesto']);
         const cuerpo = `Hola ${tecnico.nombre},\n\nSe solicita la toma de datos para la siguiente obra:\n\nOT: ${obra.id_ot}\nDirección: ${obra.direccion}\n\n--- FECHAS DE LA FICHA ---\n${fechasBloque}\n\n--- TAREAS A CONTEMPLAR ---\n${tareasStr || 'Sin tareas valoradas previas'}${adjuntosLanzamientoBloque}\n\nPor favor, confirme una vez realizada.\n\nSaludos.`;
         
         // Guardar en BD
@@ -4495,7 +4497,7 @@
         renderKanban();
         
         // Mailto
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo + enlacesDrive)}`;
     }
 
     // Mejora: estado de ordenacion de la tabla "Toma Datos" (pestana Tomas Pendientes).
@@ -6602,6 +6604,8 @@
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
         if(!obra) return;
+        window.__enlacesDriveMail = '';
+        enlacesDocumentosTexto(obra, DRIVE_ALL.map(x => x.k)).then(t => { window.__enlacesDriveMail = t; });
 
         const existingModal = document.getElementById('modal-pedido-autonomo');
         if(existingModal) existingModal.remove();
@@ -6652,7 +6656,7 @@
                         const nombreProveedor = opt.dataset.nombre;
                         const cuerpo = \`${generarCuerpoOpcionA('{proveedor}', nombreAutonomo, id_ot, obra.direccion.replace(/'/g, "\\'"), fechaInicio, fechaFin, tareasTexto.replace(/'/g, "\\'"), importeTexto).replace(/'/g, "\\'").replace(/\`/g, '\\`')}\`.replace('{proveedor}', nombreProveedor);
                         marcarTVLanzado('${id_ot}', '${tvId}', 'autonomo');
-                        window.location.href = 'mailto:' + sel.value + '?subject=' + encodeURIComponent('Pedido para ${nombreAutonomo} - OT ${id_ot}${getEquipoSuffix(obra)}') + '&body=' + encodeURIComponent(cuerpo);
+                        window.location.href = 'mailto:' + sel.value + '?subject=' + encodeURIComponent('Pedido para ${nombreAutonomo} - OT ${id_ot}${getEquipoSuffix(obra)}') + '&body=' + encodeURIComponent(cuerpo + (window.__enlacesDriveMail || ''));
                         document.getElementById('modal-pedido-autonomo').remove();
                     ">Enviar al Proveedor Seleccionado</button>
                 </div>
@@ -6664,7 +6668,7 @@
                         if(!'${emailAutonomo}'){ alert('No hay email de autonomo disponible.'); return; }
                         const cuerpo = \`${generarCuerpoOpcionB(nombreAutonomo, id_ot, obra.direccion.replace(/'/g, "\\'"), fechaInicio, fechaFin, tareasTexto.replace(/'/g, "\\'"), importeTexto).replace(/'/g, "\\'").replace(/\`/g, '\\`')}\`;
                         marcarTVLanzado('${id_ot}', '${tvId}', 'autonomo');
-                        window.location.href = 'mailto:${emailAutonomo}?subject=' + encodeURIComponent('Pedido para ${nombreAutonomo} - OT ${id_ot}${getEquipoSuffix(obra)}') + '&body=' + encodeURIComponent(cuerpo);
+                        window.location.href = 'mailto:${emailAutonomo}?subject=' + encodeURIComponent('Pedido para ${nombreAutonomo} - OT ${id_ot}${getEquipoSuffix(obra)}') + '&body=' + encodeURIComponent(cuerpo + (window.__enlacesDriveMail || ''));
                         document.getElementById('modal-pedido-autonomo').remove();
                     ">Enviar al Autonomo Directamente</button>
                 </div>
@@ -6730,6 +6734,7 @@
         const obra = oasMap[id_ot];
         if(!obra) return;
 
+        if (valorChecked) { const falta = documentosFinalesFaltantes(obra); if (falta.length) { alert('Faltan documentos obligatorios en Drive para cerrar la documentacion:\n- ' + falta.join('\n- ')); renderKanban(); return; } }
         obra.documentacion_firmada = valorChecked;
         verificarMovimientosAutomaticos(obra);
         guardarDatosEnLocalStorage();
@@ -8561,16 +8566,42 @@
         { k: 'inspeccion_periodica', t: 'Inspeccion periodica (si la hay)' },
         { k: 'presupuesto', t: 'Presupuesto aceptado' }
     ];
+    const DRIVE_DOCS_FIN = [
+        { k: 'acta_garantia', t: 'Acta de entrega y Garantia (obligatorio)' },
+        { k: 'pruebas_finales', t: 'Control pruebas finales (obligatorio si requiere ingenieria)' },
+        { k: 'salida_almacen', t: 'Salida Almacen (opcional)' }
+    ];
+    const DRIVE_ALL = DRIVE_DOCS.concat(DRIVE_DOCS_FIN);
     const DRIVE_MAX_MB = 20;
+    function documentosFinalesFaltantes(obra) {
+        if (!USE_SUPABASE) return [];
+        const d = obra.documentos || {}, f = [];
+        if (!d.acta_garantia) f.push('Acta de entrega y Garantia');
+        if (obra.requiere_ingenieria && !d.pruebas_finales) f.push('Control pruebas finales');
+        return f;
+    }
+    // Texto con enlaces "cualquiera con el enlace" de los documentos indicados, para pegar en los correos.
+    async function enlacesDocumentosTexto(obra, claves) {
+        const docs = obra.documentos || {}, lineas = [], nuevos = [];
+        for (const k of claves) {
+            const d = docs[k]; if (!d || !d.file_id) continue;
+            const t = (DRIVE_ALL.find(x => x.k === k) || {}).t || k;
+            let ok = !!d.publico;
+            if (!ok && USE_SUPABASE) { try { const r = await driveFetch({ action: 'share', id_ot: obra.id_ot, file_id: d.file_id }, true); ok = r.ok; if (ok) nuevos.push(k); } catch (e) {} }
+            lineas.push(ok ? `- ${t}: https://drive.google.com/file/d/${d.file_id}/view` : `- ${t}: ${d.nombre} (enlace no disponible)`);
+        }
+        if (nuevos.length) editarObraToma(obra.id_ot, o => nuevos.forEach(k => { if (o.documentos && o.documentos[k]) o.documentos[k].publico = true; }));
+        return lineas.length ? '\n\n--- DOCUMENTOS (Google Drive) ---\n' + lineas.join('\n') : '';
+    }
     async function driveFetch(body, comoJson) {
         const { data } = await SYNC.sb.auth.getSession();
         const h = { Authorization: 'Bearer ' + (data.session ? data.session.access_token : ''), apikey: SUPABASE_ANON_KEY };
         if (comoJson) { h['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
         return fetch(`${SUPABASE_URL}/functions/v1/drive-files`, { method: 'POST', headers: h, body });
     }
-    const DRIVE_FN_VER = '1.1';
+    const DRIVE_FN_VER = '1.2';
     const driveVersionOk = res => res.headers.get('X-RMC-Drive') === DRIVE_FN_VER;
-    const DRIVE_MSG_VER = 'La funcion "drive-files" desplegada en Supabase no es la version 1.1 de RMC. Vuelva a pegar el archivo drive-files/index.ts (ver GUIA_GOOGLE_DRIVE.md, paso 4) y pulse Deploy.';
+    const DRIVE_MSG_VER = 'La funcion "drive-files" desplegada en Supabase no es la version 1.2 de RMC. Vuelva a pegar el archivo drive-files/index.ts (ver GUIA_GOOGLE_DRIVE.md, paso 4) y pulse Deploy.';
     async function driveError(res) {
         try { const j = await res.json(); return j.error || ('Error ' + res.status); } catch (e) { return 'Error ' + res.status + ' (¿esta desplegada la funcion drive-files?)'; }
     }
@@ -8591,7 +8622,7 @@
             if (!j.file_id) { alert('Drive no devolvio el identificador del archivo; no se ha guardado en la ficha.'); return; }
             editarObraToma(id_ot, o => {
                 o.documentos = o.documentos || {};
-                o.documentos[slot] = { file_id: j.file_id, nombre: file.name.replace(/[<>]/g, ''), mime: j.mime || file.type, size: j.size, link: j.link || '',
+                o.documentos[slot] = { file_id: j.file_id, nombre: file.name.replace(/[<>]/g, ''), mime: j.mime || file.type, size: j.size, link: j.link || '', publico: !!j.publico,
                     fecha: new Date().toISOString().slice(0, 16).replace('T', ' '), usuario: currentUser.email };
             });
             avisoSync('Documento subido a Drive.');
@@ -8615,11 +8646,12 @@
         if (!confirm('¿Quitar el enlace de la ficha? El archivo seguira guardado en Drive.')) return;
         editarObraToma(id_ot, o => { if (o.documentos) delete o.documentos[slot]; });
     }
-    function documentosTomaHtml(obra) {
+    function documentosTomaHtml(obra, lista, titulo) {
+        lista = lista || DRIVE_DOCS; titulo = titulo || 'Documentos (Google Drive)';
         const id = obra.id_ot, docs = obra.documentos || {};
         return `<div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-bottom:8px;">
-            <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:5px; text-transform:uppercase;">&#128193; Documentos (Google Drive)</div>
-            ${USE_SUPABASE ? DRIVE_DOCS.map(x => { const d = docs[x.k]; return `
+            <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:5px; text-transform:uppercase;">&#128193; ${titulo}</div>
+            ${USE_SUPABASE ? lista.map(x => { const d = docs[x.k]; return `
             <div style="background:var(--panel2); border-radius:4px; padding:4px 6px; margin-bottom:4px; font-size:0.75rem;">
                 <div style="font-weight:bold;">${x.t}</div>
                 ${d ? `<div>${escH(d.nombre)} <span style="color:var(--text-muted); font-size:0.65rem;">${escH(d.fecha)} · ${escH(d.usuario)}</span></div>
