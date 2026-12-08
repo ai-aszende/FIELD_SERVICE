@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.15.0</title>
+    <title>RMC Field Service - v3.16.1</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.15.0</span>
+        <span class="version-badge">Version del Software: v3.16.1</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1484,7 +1484,7 @@
             <div class="datos-dropdown" id="datos-dropdown" role="menu" style="display:none;">
                 <button role="menuitem" id="datos-item-importar" onclick="menuDatosImportar()">Importar (Excel / JSON)...</button>
                 <div class="datos-sep" id="datos-sep"></div>
-                <button role="menuitem" onclick="menuDatosExportarExcel()">Exportar Excel (3 hojas)</button>
+                <button role="menuitem" onclick="menuDatosExportarExcel()">Exportar Excel (completo)</button>
                 <button role="menuitem" id="datos-item-backup" onclick="menuDatosBackupJson()">Copia de seguridad JSON</button>
             </div>
         </div>
@@ -7251,10 +7251,28 @@
         URL.revokeObjectURL(url);
     }
 
-    function exportarBaseDatosJSON(prefijo) {
-        if (!esAdminDatos()) { avisoSoloAdmin(); return; }
+    // Lee TODAS las filas de TODAS las tablas de Supabase (paginando de 1000 en 1000).
+    async function leerTodasLasTablasSupabase() {
+        const orden = { profiles: 'created_at', ots: 'id_ot', config: 'key', invitaciones: 'email' };
+        const tablas = {};
+        for (const t of Object.keys(orden)) {
+            let todo = [], desde = 0;
+            for (;;) {
+                const { data, error } = await SYNC.sb.from(t).select('*').order(orden[t]).range(desde, desde + 999);
+                if (error) throw new Error(`Tabla "${t}": ${error.message}`);
+                todo = todo.concat(data || []);
+                if (!data || data.length < 1000) break;
+                desde += 1000;
+            }
+            tablas[t] = todo;
+        }
+        return tablas;
+    }
+    async function exportarBaseDatosJSON(prefijo) {
+        if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
+        // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.13.0", export_date: new Date().toISOString() },
+            metadata: { software: "RMC", version: "3.16.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -7262,6 +7280,10 @@
             fasesFlujo: fasesFlujo,
             fichas: Object.values(mapDatasetToObras())
         };
+        if (USE_SUPABASE) {
+            try { fullExport.supabase = { exportado: new Date().toISOString(), tablas: await leerTodasLasTablasSupabase() }; }
+            catch (e) { alert('No se pudieron leer todas las tablas de Supabase. Se cancela la copia para no generar una incompleta.\n\n' + e.message); return false; }
+        }
         const dataStr = JSON.stringify(fullExport, null, 2);
         const blob = new Blob([dataStr], { type: 'application/json;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
@@ -7272,6 +7294,7 @@
         link.click();
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
+        return true;
     }
 
     function ejecutarImportacion(ev) {
@@ -7282,7 +7305,7 @@
         if (USE_SUPABASE && !confirm("ATENCION: restaurar una copia REEMPLAZA los datos compartidos de TODOS los usuarios (OTs, maestros, tipos de reforma, delegaciones y fases). Los usuarios y contraseñas no se importan. ¿Continuar?")) { ev.target.value = ''; return; }
 
         const lector = new FileReader();
-        lector.onload = function(e) {
+        lector.onload = async function(e) {
             const contenido = e.target.result;
             if(archivo.name.endsWith('.json')) {
                 try {
@@ -7293,7 +7316,7 @@
                         if(parsed.delegaciones) delegaciones = parsed.delegaciones;
                         if(parsed.usuarios && !USE_SUPABASE) usuarios = parsed.usuarios;
                         if(parsed.fasesFlujo) fasesFlujo = normalizarFases(parsed.fasesFlujo);
-                        if (dataset.length) exportarBaseDatosJSON('RMC_ANTES_DE_RESTAURAR');
+                        if (dataset.length && !(await exportarBaseDatosJSON('RMC_ANTES_DE_RESTAURAR'))) return;
                         dataset = [];
                         parsed.fichas.forEach(f => inyectarObraEnDataset(f));
                         guardarDatosEnLocalStorage();
@@ -7316,7 +7339,7 @@
                     const separador = primeraLinea.includes(';') ? ';' : ',';
                     const splitRegex = separador === ';' ? /;/ : /,(?=(?:(?:[^"]*"){2})*[^"]*$)/;
 
-                    if (dataset.length) exportarBaseDatosJSON('RMC_ANTES_DE_RESTAURAR');
+                    if (dataset.length && !(await exportarBaseDatosJSON('RMC_ANTES_DE_RESTAURAR'))) return;
                     dataset = [];
                     let masterParsed = false;
                     let mmLinesFound = false;
@@ -7994,7 +8017,7 @@
     }
 
     // ---------- Exportar Excel (3 hojas) ----------
-    function menuDatosExportarExcel() {
+    async function menuDatosExportarExcel() {
         cerrarMenuDatos();
         if (!esAdminDatos()) { avisoSoloAdmin(); return; }
         if (typeof XLSX === 'undefined') { alert('No se pudo cargar la libreria de Excel (comprobar la conexion) y recargue la pagina.'); return; }
@@ -8036,6 +8059,27 @@
         XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_OT, fOts, [12, 36, 16, 12, 22, 22, 30, 12, 12, 12, 18, 12, 18, 12, 12, 12, 13, 13, 13, 13, 13, 36, 14, 12, 12, 18, 22, 30, 40, 26, 14, 36, 12, 18, 18, 18]), 'OTs');
         XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_PED, fPed, [12, 16, 18, 28, 18, 14, 34, 14, 18]), 'Pedidos');
         XLSX.utils.book_append_sheet(wb, hoja(XL_COLS_TRA, fTra, [12, 12, 14, 12, 40, 12, 18, 22, 18, 22]), 'Trabajos valorados');
+        if (USE_SUPABASE) {
+            let tablas;
+            try { tablas = await leerTodasLasTablasSupabase(); }
+            catch (e) { alert('No se pudieron leer todas las tablas de Supabase. Se cancela la exportacion para no generar un Excel incompleto.\n\n' + e.message); return; }
+            const txt = v => v == null ? '' : (typeof v === 'object' ? JSON.stringify(v) : v);
+            const trozos = v => { const t = String(txt(v)); const r = []; for (let k = 0; k < Math.max(t.length, 1); k += 30000) r.push(t.slice(k, k + 30000)); return r; }; // limite de celda de Excel: 32.767
+            const generica = filas => {
+                const cab = [...new Set(filas.flatMap(f => Object.keys(f)))];
+                return XLSX.utils.aoa_to_sheet([cab].concat(filas.map(f => cab.map(c => txt(f[c])))));
+            };
+            const conJson = (filas, campo) => {
+                const cab = [...new Set(filas.flatMap(f => Object.keys(f)))].filter(c => c !== campo);
+                const out = [cab.concat(['parte', campo])];
+                filas.forEach(f => trozos(f[campo]).forEach((t, n) => out.push(cab.map(c => txt(f[c])).concat([n + 1, t]))));
+                return XLSX.utils.aoa_to_sheet(out);
+            };
+            XLSX.utils.book_append_sheet(wb, generica(tablas.profiles), 'SB_profiles');
+            XLSX.utils.book_append_sheet(wb, conJson(tablas.ots, 'rows'), 'SB_ots');
+            XLSX.utils.book_append_sheet(wb, conJson(tablas.config, 'value'), 'SB_config');
+            XLSX.utils.book_append_sheet(wb, generica(tablas.invitaciones), 'SB_invitaciones');
+        }
         XLSX.writeFile(wb, `RMC_EXCEL_${new Date().toISOString().split('T')[0]}_${getExportTimestamp()}.xlsx`);
     }
 
@@ -8110,7 +8154,7 @@
         };
     }
 
-    function aplicarImportacionExcel(wb) {
+    async function aplicarImportacionExcel(wb) {
         const hOts = xlLeerHoja(wb, 'ots', XL_COLS_OT);
         const hPed = xlLeerHoja(wb, 'pedidos', XL_COLS_PED);
         const hTra = xlLeerHoja(wb, 'trabajos', XL_COLS_TRA);
@@ -8298,7 +8342,7 @@
         if (!nuevasLista.length && !modificadas.length) { alert('El Excel no introduce ningun cambio.' + txtAvisos); return; }
         const ok = confirm(`Importacion de Excel\n\nOTs nuevas: ${nuevasLista.length}\nOTs modificadas: ${modificadas.length}\n\nEl Excel solo crea y actualiza; nunca borra OTs, pedidos ni trabajos.\nSe descargara antes una copia de seguridad del estado actual.${txtAvisos}\n\n¿Aplicar los cambios?`);
         if (!ok) return;
-        if (dataset.length) exportarBaseDatosJSON('RMC_ANTES_DE_IMPORTAR_EXCEL');
+        if (dataset.length && !(await exportarBaseDatosJSON('RMC_ANTES_DE_IMPORTAR_EXCEL'))) return;
         nuevasLista.concat(modificadas).forEach(id => inyectarObraEnDataset(trabajo[id]));
         guardarDatosEnLocalStorage();
         refrescarVistaDespuesDeImportar();
@@ -8442,6 +8486,9 @@
         if (comoJson) { h['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
         return fetch(`${SUPABASE_URL}/functions/v1/drive-files`, { method: 'POST', headers: h, body });
     }
+    const DRIVE_FN_VER = '1.1';
+    const driveVersionOk = res => res.headers.get('X-RMC-Drive') === DRIVE_FN_VER;
+    const DRIVE_MSG_VER = 'La funcion "drive-files" desplegada en Supabase no es la version 1.1 de RMC. Vuelva a pegar el archivo drive-files/index.ts (ver GUIA_GOOGLE_DRIVE.md, paso 4) y pulse Deploy.';
     async function driveError(res) {
         try { const j = await res.json(); return j.error || ('Error ' + res.status); } catch (e) { return 'Error ' + res.status + ' (¿esta desplegada la funcion drive-files?)'; }
     }
@@ -8456,8 +8503,10 @@
         try {
             const fd = new FormData(); fd.append('id_ot', id_ot); fd.append('slot', slot); fd.append('file', file);
             const res = await driveFetch(fd, false);
+            if (!driveVersionOk(res)) { alert(DRIVE_MSG_VER); return; }
             if (!res.ok) { alert('No se pudo subir: ' + await driveError(res)); return; }
             const j = await res.json();
+            if (!j.file_id) { alert('Drive no devolvio el identificador del archivo; no se ha guardado en la ficha.'); return; }
             editarObraToma(id_ot, o => {
                 o.documentos = o.documentos || {};
                 o.documentos[slot] = { file_id: j.file_id, nombre: file.name.replace(/[<>]/g, ''), mime: j.mime || file.type, size: j.size, link: j.link || '',
@@ -8469,10 +8518,12 @@
     }
     async function abrirDocumentoDrive(id_ot, slot) {
         const d = ((mapDatasetToObras()[id_ot] || {}).documentos || {})[slot]; if (!d) return;
+        if (!d.file_id) { alert('Este documento no tiene identificador de Drive. Quitelo y vuelva a subirlo.'); return; }
         const w = window.open('', '_blank');
         try {
             const res = await driveFetch({ action: 'download', id_ot, file_id: d.file_id }, true);
-            if (!res.ok) { if (w) w.close(); alert('No se pudo abrir: ' + await driveError(res)); return; }
+            if (!driveVersionOk(res)) { if (w) w.close(); alert(DRIVE_MSG_VER); return; }
+            if (!res.ok || /json/i.test(res.headers.get('content-type') || '')) { if (w) w.close(); alert('No se pudo abrir: ' + await driveError(res)); return; }
             const url = URL.createObjectURL(await res.blob());
             if (w) w.location = url; else window.location = url;
             setTimeout(() => URL.revokeObjectURL(url), 120000);
