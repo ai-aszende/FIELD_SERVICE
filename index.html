@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.20.0</title>
+    <title>RMC Field Service - v3.21.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.20.0</span>
+        <span class="version-badge">Version del Software: v3.21.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -8781,6 +8781,25 @@
             ${hist.length ? `<details style="font-size:0.7rem;"><summary style="cursor:pointer; color:var(--muted);">Historial de cambios (${hist.length})</summary>${hist.slice().reverse().map(c => `<div style="padding:2px 0; border-bottom:1px dashed var(--border);"><span style="color:${col[c.estado] || 'inherit'}; font-weight:bold;">${c.estado}</span> ${escH(c.fecha)} &middot; ${escH(c.usuario)}<br>${escH(c.anterior_inicio || '-')} &rarr; ${escH(c.nueva_inicio)} / ${escH(c.nueva_fin)}${c.resuelto_por ? '<br>Resuelto por ' + escH(c.resuelto_por) + ' (' + escH(c.resuelto_fecha) + ')' : ''}${c.notificado ? '<br>Cliente notificado ' + escH(c.notificado) : ''}</div>`).join('')}</details>` : ''}
         </div>`;
     }
+
+    // ---------- Materiales de la toma de datos por pedir, agrupados por OT (pestaña Materiales Pendientes) ----------
+    function renderMaterialesPorPedirOT() {
+        const tab = document.getElementById('tab-materiales'); if (!tab) return;
+        let c = document.getElementById('materiales-por-pedir');
+        if (!c) { c = document.createElement('div'); c.id = 'materiales-por-pedir'; c.className = 'panel-box'; const h = tab.querySelector('h2'); if (h) h.insertAdjacentElement('afterend', c); else tab.prepend(c); }
+        const obras = filtrarPorPermisos(Object.values(mapDatasetToObras())).filter(o => { normalizarLineasToma(o); return materialesSinPedir(o).length || defectosSinArticulo(o).length; });
+        c.innerHTML = `<h3 style="margin:0 0 8px 0;">Materiales de toma de datos sin pedir ${obras.length ? `<span style="background:var(--bad);color:#fff;border-radius:999px;padding:0 8px;font-size:0.75rem;">${obras.length} OT</span>` : ''}</h3>` +
+            (obras.length ? obras.map(o => {
+                const sinArt = defectosSinArticulo(o).length;
+                const lin = o.lineas_toma.map(l => { const p = materialesDeLinea(l).filter(m => !m.pedido); return p.length ? `<div style="margin-left:10px; font-size:0.8rem;"><b>${escH(l.texto)}</b>: ${p.map(m => escH(m.cantidad) + ' x ' + escH(m.nombre)).join(', ')}</div>` : ''; }).join('');
+                return `<div style="background:var(--panel2); border-radius:6px; padding:6px 10px; margin-bottom:6px;">
+                    <div style="display:flex; gap:8px; align-items:center;"><b style="flex:1;">OT ${o.id_ot} &middot; ${escH(o.direccion)} <span style="font-weight:normal; color:var(--muted);">(${escH(o.estado_workflow)})</span></b>
+                    <button class="action-btn" style="padding:3px 10px; font-size:0.75rem;" onclick="abrirModalToma('${o.id_ot}')">Abrir y pedir</button></div>
+                    ${sinArt ? `<div style="color:var(--bad); font-size:0.78rem; margin-left:10px;">&#9888; ${sinArt} defecto(s) sin articulo definido</div>` : ''}${lin}</div>`;
+            }).join('') : '<span style="color:var(--text-muted); font-style:italic;">No hay materiales por pedir ni articulos por definir.</span>');
+    }
+    const _renderReporteMaterialesBase = renderReporteMateriales;
+    renderReporteMateriales = function () { _renderReporteMaterialesBase(); renderMaterialesPorPedirOT(); };
 
     window.onload = function() {
         if (USE_SUPABASE) { initSupabase(); return; }
