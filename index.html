@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.22.3</title>
+    <title>RMC Field Service - v3.22.4</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1477,7 +1477,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.22.3</span>
+        <span class="version-badge">Version del Software: v3.22.4</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1983,6 +1983,11 @@
                 <div class="permissions-matrix-cell label">Configuraciones Maestras</div>
                 <div class="permissions-matrix-cell"><input type="checkbox" id="perm-maestras-ver" checked></div>
                 <div class="permissions-matrix-cell"><input type="checkbox" id="perm-maestras-editar" checked></div>
+            </div>
+            <div class="permissions-matrix-row" style="display:contents;">
+                <div class="permissions-matrix-cell label">Eliminar fichas (OT) <span style="font-weight:normal; font-size:0.7rem;">(el administrador siempre puede)</span></div>
+                <div class="permissions-matrix-cell"></div>
+                <div class="permissions-matrix-cell"><input type="checkbox" id="perm-eliminar-fichas"></div>
             </div>
 
             <div class="report-table-wrapper">
@@ -3667,7 +3672,8 @@
             materiales: { ver: document.getElementById('perm-materiales-ver').checked, editar: document.getElementById('perm-materiales-editar').checked },
             entregas: { ver: document.getElementById('perm-entregas-ver').checked, editar: document.getElementById('perm-entregas-editar').checked },
             autocontroles: { ver: document.getElementById('perm-autocontroles-ver').checked, editar: document.getElementById('perm-autocontroles-editar').checked },
-            maestras: { ver: document.getElementById('perm-maestras-ver').checked, editar: document.getElementById('perm-maestras-editar').checked }
+            maestras: { ver: document.getElementById('perm-maestras-ver').checked, editar: document.getElementById('perm-maestras-editar').checked },
+            eliminar_fichas: document.getElementById('perm-eliminar-fichas').checked
         };
 
         if (USE_SUPABASE) {
@@ -3737,6 +3743,7 @@
         document.getElementById('perm-autocontroles-editar').checked = p.autocontroles ? p.autocontroles.editar : true;
         document.getElementById('perm-maestras-ver').checked = p.maestras ? p.maestras.ver : true;
         document.getElementById('perm-maestras-editar').checked = p.maestras ? p.maestras.editar : true;
+        document.getElementById('perm-eliminar-fichas').checked = p.eliminar_fichas === true;
 
         document.getElementById('btn-usuario-guardar').innerText = "Guardar Cambios";
         document.getElementById('btn-usuario-cancelar').style.display = "inline-block";
@@ -3756,6 +3763,7 @@
         ['perm-kanban-ver','perm-kanban-editar','perm-calendario-ver','perm-calendario-editar',
          'perm-materiales-ver','perm-materiales-editar','perm-entregas-ver','perm-entregas-editar','perm-autocontroles-ver','perm-autocontroles-editar',
          'perm-maestras-ver','perm-maestras-editar'].forEach(id => document.getElementById(id).checked = true);
+        document.getElementById('perm-eliminar-fichas').checked = false;
 
         document.getElementById('btn-usuario-guardar').innerText = "Anadir Usuario";
         document.getElementById('btn-usuario-cancelar').style.display = "none";
@@ -5390,7 +5398,7 @@
     }
 
     function eliminarFichaCompleta(id_ot) {
-        if (!puedeEliminarFichas()) { alert('Solo un supervisor o administrador puede eliminar fichas.'); return; }
+        if (!puedeEliminarFichas()) { alert('No tiene permiso para eliminar fichas. Solicitelo a un administrador.'); return; }
         const respuesta = prompt(`ATENCION: va a eliminar por completo la OT ${id_ot}.\nEsta accion destruira todos sus registros (pedidos, tareas, fechas...) y no se puede deshacer.\n\nPara confirmar, escriba BORRAR (en mayusculas):`);
         if (respuesta === null) return;
         if (respuesta.trim() !== 'BORRAR') {
@@ -8084,8 +8092,8 @@
     function esAdminDatos() { return !!currentUser && currentUser.perfil === 'ADMIN'; }
     function puedeImportarDatos() { return esAdminDatos(); }
     function avisoSoloAdmin() { alert('Solo los usuarios con perfil ADMIN pueden importar o exportar datos.'); }
-    // Solo ADMIN y SUPERVISOR pueden eliminar fichas (cambie aqui la regla si hace falta)
-    function puedeEliminarFichas() { return !!currentUser && (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR'); }
+    // El administrador siempre puede; el resto solo si tiene marcado "Eliminar fichas" en su usuario
+    function puedeEliminarFichas() { return !!currentUser && (currentUser.perfil === 'ADMIN' || (currentUser.permisos && currentUser.permisos.eliminar_fichas === true)); }
     function actualizarMenuDatos() {
         document.body.classList.toggle('sin-eliminar', !puedeEliminarFichas());
         const m = document.getElementById('datos-menu');
