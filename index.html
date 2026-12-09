@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.21.0</title>
+    <title>RMC Field Service - v3.22.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.21.0</span>
+        <span class="version-badge">Version del Software: v3.22.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -6291,6 +6291,31 @@
     }
 
     // ---------- Valoracion: horas estimadas x coste hora (autonomo asignado / tecnico propio asignado) ----------
+    // ---------- v3.22 Importes y costes protegidos en el servidor ----------
+    let ECO_ON = false; const ECO = {}; let COSTES = { TECNICO: {}, AUTONOMO: {} };
+    async function cargarImportes() {
+        if (!USE_SUPABASE || !SYNC.sb || !currentUser) return;
+        const { data, error } = await SYNC.sb.from('ots_importes').select('id_ot,tipo,datos');
+        if (error) { ECO_ON = false; return; }  // SQL 006 aun no ejecutado: modo anterior
+        ECO_ON = true; Object.keys(ECO).forEach(k => delete ECO[k]);
+        (data || []).forEach(r => { (ECO[r.id_ot] = ECO[r.id_ot] || {})[r.tipo] = r.datos; });
+        if (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR') {
+            const c = await SYNC.sb.from('costes_personal').select('tipo,nombre,coste');
+            COSTES = { TECNICO: {}, AUTONOMO: {} };
+            (c.data || []).forEach(r => { COSTES[r.tipo][r.nombre] = r.coste; });
+        }
+        refrescarVistaDespuesDeImportar();
+    }
+    function aplicarEco(o) {
+        const e = ECO[o.id_ot] || {}, A = e.AUTONOMO, T = e.TECNICO, g = (x, id) => (x && x.tv && x.tv[id] != null ? x.tv[id] : undefined);
+        (o.trabajos_valorados || []).forEach(tv => {
+            tv.importe_autonomo = g(A, tv.id); tv.importe_tecnico = g(T, tv.id);
+            const v = o.tipo_personal === 'AUTONOMO' ? tv.importe_autonomo : o.tipo_personal === 'TECNICO' ? tv.importe_tecnico : undefined;
+            tv.importe = v === undefined ? 0 : v;
+        });
+        const X = o.tipo_personal === 'AUTONOMO' ? A : o.tipo_personal === 'TECNICO' ? T : null;
+        o.importe_trabajos = (X && X.total) || 0;
+    }
     function tipoUsuarioPersonal() {
         if (!currentUser) return 'NONE';
         if (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR') return 'ALL';
@@ -6300,6 +6325,7 @@
         return 'NONE';
     }
     function aplicarCostesTrabajos(obra) {
+        if (ECO_ON) return; // los importes los calcula el servidor
         const ca = ((maestros.autonomos || []).find(a => a.nombre === obra.id_autonomo) || {}).coste_hora || 0;
         const ct = ((maestros.tecnicos || []).find(t => t.nombre === obra.id_tecnico) || {}).coste_hora || 0;
         (obra.trabajos_valorados || []).forEach(tv => {
@@ -6887,7 +6913,7 @@
             document.getElementById('edit-tecnico-index').value = idx;
             document.getElementById('master-tecnico-nombre').value = maestros.tecnicos[idx].nombre;
             document.getElementById('master-tecnico-email').value = maestros.tecnicos[idx].email;
-            document.getElementById('master-tecnico-coste').value = maestros.tecnicos[idx].coste_hora || '';
+            document.getElementById('master-tecnico-coste').value = (COSTES.TECNICO[maestros.tecnicos[idx].nombre] ?? maestros.tecnicos[idx].coste_hora) || '';
             document.getElementById('master-tecnico-supervisor').checked = !!maestros.tecnicos[idx].supervisor;
             document.getElementById('master-tecnico-color').value = maestros.tecnicos[idx].color || nextAvailableColor('tecnico');
             editingTecnicoDelegaciones = maestros.tecnicos[idx].delegaciones ? [...maestros.tecnicos[idx].delegaciones] : [];
@@ -6899,7 +6925,7 @@
             document.getElementById('edit-autonomo-index').value = idx;
             document.getElementById('master-autonomo-nombre').value = maestros.autonomos[idx].nombre;
             document.getElementById('master-autonomo-email').value = maestros.autonomos[idx].email;
-            document.getElementById('master-autonomo-coste').value = maestros.autonomos[idx].coste_hora || '';
+            document.getElementById('master-autonomo-coste').value = (COSTES.AUTONOMO[maestros.autonomos[idx].nombre] ?? maestros.autonomos[idx].coste_hora) || '';
             document.getElementById('master-autonomo-color').value = maestros.autonomos[idx].color || nextAvailableColor('autonomo');
             document.getElementById('btn-autonomo-guardar').innerText = "Guardar Cambios";
             document.getElementById('btn-autonomo-cancelar').style.display = "inline-block";
@@ -7042,7 +7068,7 @@
             }
         });
         Object.values(obras).forEach(o => asegurarTrabajosValorados(o));
-        Object.values(obras).forEach(o => { if ((o.trabajos_valorados || []).some(tv => tv.horas !== undefined && tv.horas !== '')) { aplicarCostesTrabajos(o); o.importe_trabajos = o.trabajos_valorados.reduce((t, tv) => t + (parseFloat(tv.importe) || 0), 0); } });
+        Object.values(obras).forEach(o => { if (ECO_ON) { aplicarEco(o); return; } if ((o.trabajos_valorados || []).some(tv => tv.horas !== undefined && tv.horas !== '')) { aplicarCostesTrabajos(o); o.importe_trabajos = o.trabajos_valorados.reduce((t, tv) => t + (parseFloat(tv.importe) || 0), 0); } });
         return obras;
     }
 
@@ -7320,13 +7346,13 @@
 
     // Lee TODAS las filas de TODAS las tablas de Supabase (paginando de 1000 en 1000).
     async function leerTodasLasTablasSupabase() {
-        const orden = { profiles: 'created_at', ots: 'id_ot', config: 'key', invitaciones: 'email' };
+        const orden = { profiles: 'created_at', ots: 'id_ot', config: 'key', invitaciones: 'email', costes_personal: 'nombre', ots_importes: 'id_ot' };
         const tablas = {};
         for (const t of Object.keys(orden)) {
             let todo = [], desde = 0;
             for (;;) {
                 const { data, error } = await SYNC.sb.from(t).select('*').order(orden[t]).range(desde, desde + 999);
-                if (error) throw new Error(`Tabla "${t}": ${error.message}`);
+                if (error) { if (t === 'costes_personal' || t === 'ots_importes') { todo = []; break; } throw new Error(`Tabla "${t}": ${error.message}`); }
                 todo = todo.concat(data || []);
                 if (!data || data.length < 1000) break;
                 desde += 1000;
@@ -7762,7 +7788,9 @@
             .on('postgres_changes', { event: '*', schema: 'public', table: 'ots' }, onCambioRemotoOt)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'config' }, onCambioRemotoCfg)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'profiles' }, onCambioPerfil)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'ots_importes' }, () => cargarImportes())
             .subscribe();
+        cargarImportes();
     }
     function onCambioRemotoOt(payload) {
         const nuevo = payload.new, viejo = payload.old;
@@ -8146,6 +8174,8 @@
             XLSX.utils.book_append_sheet(wb, conJson(tablas.ots, 'rows'), 'SB_ots');
             XLSX.utils.book_append_sheet(wb, conJson(tablas.config, 'value'), 'SB_config');
             XLSX.utils.book_append_sheet(wb, generica(tablas.invitaciones), 'SB_invitaciones');
+            XLSX.utils.book_append_sheet(wb, generica(tablas.costes_personal || []), 'SB_costes');
+            XLSX.utils.book_append_sheet(wb, generica(tablas.ots_importes || []), 'SB_importes');
         }
         XLSX.writeFile(wb, `RMC_EXCEL_${new Date().toISOString().split('T')[0]}_${getExportTimestamp()}.xlsx`);
     }
