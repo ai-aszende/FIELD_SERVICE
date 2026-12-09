@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.19.0</title>
+    <title>RMC Field Service - v3.20.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.19.0</span>
+        <span class="version-badge">Version del Software: v3.20.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -4271,6 +4271,8 @@
                 </div>
             </div>
 
+            ${planificacionHtml(obra)}
+
             ${generarHtmlTrabajosValorados(obra)}
 
             <div class="card-section sec-documental" data-sec="documental">
@@ -6216,6 +6218,12 @@
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
         if(!obra) return;
+        if ((tipoUsuarioPersonal() === 'TECNICO' || tipoUsuarioPersonal() === 'AUTONOMO') && obra.fecha_inicio) {
+            alert('Solo un supervisor o administrador puede cambiar la planificacion. Use "Proponer otra fecha" en la ficha.');
+            if (document.getElementById('tab-kanban').classList.contains('active')) renderKanban(); else renderCalendario();
+            return;
+        }
+        const _antesPlan = { i: obra.fecha_inicio, f: obra.fecha_fin };
 
         if(campo === 'inicio') {
             obra.fecha_inicio = valor;
@@ -6239,6 +6247,9 @@
         // Mejora: tecnico propio -> Asignada (Operario); autonomo -> Trabajos Planificados
         // (solo si ya se ha informado tambien el operario).
         evaluarTransicionPlanificacion(obra);
+        let _cidPlan = null;
+        if (_antesPlan.i && (obra.fecha_inicio !== _antesPlan.i || obra.fecha_fin !== _antesPlan.f))
+            _cidPlan = registrarCambioPlan(obra, { anterior_inicio: _antesPlan.i, anterior_fin: _antesPlan.f, nueva_inicio: obra.fecha_inicio, nueva_fin: obra.fecha_fin, motivo: 'Cambio directo' });
 
         inyectarObraEnDataset(obra);
         guardarDatosEnLocalStorage();
@@ -6247,6 +6258,7 @@
         } else {
             renderCalendario();
         }
+        if (_cidPlan) setTimeout(() => avisarCambioPlan(id_ot, _cidPlan), 300);
     }
 
     // ====================== TRABAJOS VALORADOS (contenedores multiples) ======================
@@ -6973,7 +6985,8 @@
                     adjuntos_requeridos: row.adjuntos_requeridos ? JSON.parse(JSON.stringify(row.adjuntos_requeridos)) : [],
                     origen: row.origen || "VENTA",
                     lineas_toma: row.lineas_toma ? JSON.parse(JSON.stringify(row.lineas_toma)) : [],
-                    documentos: row.documentos ? JSON.parse(JSON.stringify(row.documentos)) : {}
+                    documentos: row.documentos ? JSON.parse(JSON.stringify(row.documentos)) : {},
+                    cambios_plan: row.cambios_plan ? JSON.parse(JSON.stringify(row.cambios_plan)) : []
                 };
             } else {
                 obras[row.id_ot].tipo_personal = row.tipo_personal || obras[row.id_ot].tipo_personal || "";
@@ -7146,7 +7159,8 @@
             notificacion_fin_fecha_planificada: obra.notificacion_fin_fecha_planificada || "",
             origen: obra.origen || "VENTA",
             lineas_toma: JSON.parse(JSON.stringify(obra.lineas_toma || [])),
-            documentos: JSON.parse(JSON.stringify(obra.documentos || {}))
+            documentos: JSON.parse(JSON.stringify(obra.documentos || {})),
+            cambios_plan: JSON.parse(JSON.stringify(obra.cambios_plan || []))
         };
         if(!obra.pedidos || obra.pedidos.length === 0) {
             dataset.push({
@@ -8705,6 +8719,66 @@
                     <button class="danger-btn" style="padding:2px 6px; font-size:0.65rem;" onclick="quitarDocumentoDrive('${id}','${x.k}')">Quitar</button></div>` : '<div style="color:var(--text-muted); font-style:italic; font-size:0.7rem;">Sin documento</div>'}
                 <input type="file" style="font-size:0.7rem; margin-top:3px; max-width:100%;" onchange="subirDocumentoDrive('${id}','${x.k}',this)">
             </div>`; }).join('') : '<span style="font-size:0.72rem; color:var(--text-muted);">Disponible en modo multiusuario.</span>'}
+        </div>`;
+    }
+
+    // =====================================================================
+    // v3.20 - Cambios de planificacion: propuesta del operario, aprobacion, historial y aviso al cliente
+    // =====================================================================
+    const ahoraPlan = () => new Date().toISOString().slice(0, 16).replace('T', ' ');
+    function registrarCambioPlan(obra, e) {
+        obra.cambios_plan = obra.cambios_plan || [];
+        const c = Object.assign({ id: nuevoIdToma('P'), fecha: ahoraPlan(), usuario: currentUser ? currentUser.email : '', estado: 'APROBADA' }, e);
+        obra.cambios_plan.push(c);
+        return c.id;
+    }
+    function avisarCambioPlan(id_ot, cid) {
+        const o = mapDatasetToObras()[id_ot]; const c = o && (o.cambios_plan || []).find(x => x.id === cid); if (!c) return;
+        if (!confirm(`Se ha cambiado la planificacion de la OT ${id_ot}.\nNueva fecha: ${c.nueva_inicio} a ${c.nueva_fin}\n\n¿Enviar ahora la notificacion al cliente?`)) return;
+        if (!o.email_coordinacion) { alert('La OT no tiene email de coordinacion informado. Informelo en la ficha para notificar al cliente.'); return; }
+        const asunto = `CAMBIO DE PLANIFICACION: OT ${id_ot} - ${o.direccion}`;
+        const cuerpo = `Buenos dias,\n\nLe informamos de que la fecha prevista de los trabajos de la OT ${id_ot} (${o.direccion}) ha cambiado.\n\nFecha anterior: ${c.anterior_inicio || '-'} a ${c.anterior_fin || '-'}\nNueva fecha:    ${c.nueva_inicio} a ${c.nueva_fin}\n\nDisculpe las molestias.\nUn saludo.`;
+        editarObraToma(id_ot, ob => { const k = (ob.cambios_plan || []).find(x => x.id === cid); if (k) k.notificado = ahoraPlan(); });
+        window.location.href = `mailto:${o.email_coordinacion}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+    }
+    function proponerFechaPlan(id_ot) {
+        const i = document.getElementById('prop-ini-' + id_ot).value, f = document.getElementById('prop-fin-' + id_ot).value || i;
+        const m = (document.getElementById('prop-mot-' + id_ot).value || '').replace(/[<>]/g, '');
+        if (!i) { alert('Indique la fecha de inicio propuesta.'); return; }
+        if (f < i) { alert('La fecha fin no puede ser anterior a la de inicio.'); return; }
+        editarObraToma(id_ot, o => { registrarCambioPlan(o, { estado: 'PENDIENTE', anterior_inicio: o.fecha_inicio, anterior_fin: o.fecha_fin, nueva_inicio: i, nueva_fin: f, motivo: m }); });
+        alert('Propuesta enviada. Quedara pendiente hasta que la apruebe un supervisor o administrador.');
+    }
+    function resolverPropuestaPlan(id_ot, cid, aprobar) {
+        if (tipoUsuarioPersonal() !== 'ALL') { alert('Solo un supervisor o administrador puede resolver propuestas.'); return; }
+        let aprobada = false;
+        editarObraToma(id_ot, o => {
+            const c = (o.cambios_plan || []).find(x => x.id === cid); if (!c || c.estado !== 'PENDIENTE') return;
+            c.estado = aprobar ? 'APROBADA' : 'RECHAZADA'; c.resuelto_por = currentUser.email; c.resuelto_fecha = ahoraPlan();
+            if (aprobar) { o.fecha_inicio = c.nueva_inicio; o.fecha_fin = c.nueva_fin; aprobada = true; }
+        });
+        if (aprobada) setTimeout(() => avisarCambioPlan(id_ot, cid), 300);
+    }
+    function planificacionHtml(obra) {
+        const id = obra.id_ot, tu = tipoUsuarioPersonal(), docs = obra.documentos || {}, hist = obra.cambios_plan || [];
+        const asignado = !!(obra.id_tecnico || obra.id_autonomo);
+        const links = DRIVE_ALL.filter(x => docs[x.k] && docs[x.k].file_id).map(x => `<button class="action-btn" style="padding:2px 8px; font-size:0.7rem; margin:2px 4px 2px 0;" onclick="abrirDocumentoDrive('${id}','${x.k}')" title="${escH(docs[x.k].nombre)}">${x.t.replace(/ \(.*\)$/, '')}</button>`).join('');
+        if (!asignado && !links && !hist.length) return '';
+        const esOperario = (tu === 'TECNICO' || tu === 'AUTONOMO') && currentUser && (obra.id_tecnico === currentUser.vinculo || obra.id_autonomo === currentUser.vinculo);
+        const pend = hist.filter(c => c.estado === 'PENDIENTE');
+        const col = { PENDIENTE: 'var(--warn)', APROBADA: 'var(--ok)', RECHAZADA: 'var(--bad)' };
+        return `<div class="card-section sec-planificacion" data-sec="planificacion">
+            <div class="section-title"><span class="sec-icon">&#128197;</span>Planificacion y documentos</div>
+            ${links ? `<div style="margin-bottom:6px;"><div style="font-size:0.7rem; color:var(--muted);">Documentos (Drive)</div>${links}</div>` : ''}
+            ${esOperario ? `<div style="font-size:0.72rem; margin-bottom:6px;"><b>Proponer otra fecha</b> (la aprueba un supervisor)
+                <div style="display:flex; gap:4px; margin-top:3px;"><input type="date" id="prop-ini-${id}" style="padding:3px; flex:1;"><input type="date" id="prop-fin-${id}" style="padding:3px; flex:1;"></div>
+                <input type="text" id="prop-mot-${id}" placeholder="Motivo..." style="padding:3px; width:100%; margin-top:3px; font-size:0.72rem;">
+                <button style="padding:3px 8px; font-size:0.72rem; margin-top:3px; width:100%;" onclick="proponerFechaPlan('${id}')">Enviar propuesta</button></div>` : ''}
+            ${tu === 'ALL' && pend.length ? pend.map(c => `<div style="background:var(--tint-amber); border:1px solid rgba(251,191,36,.5); border-radius:4px; padding:4px 6px; margin-bottom:4px; font-size:0.72rem;">
+                <b>Propuesta de ${escH(c.usuario)}</b>: ${escH(c.nueva_inicio)} a ${escH(c.nueva_fin)} (antes ${escH(c.anterior_inicio || '-')} a ${escH(c.anterior_fin || '-')})${c.motivo ? '<br>Motivo: ' + escH(c.motivo) : ''}
+                <div style="display:flex; gap:4px; margin-top:3px;"><button class="action-btn" style="padding:2px 8px; font-size:0.7rem; background:var(--success);" onclick="resolverPropuestaPlan('${id}','${c.id}',true)">Aprobar</button>
+                <button class="danger-btn" style="padding:2px 8px; font-size:0.7rem;" onclick="resolverPropuestaPlan('${id}','${c.id}',false)">Rechazar</button></div></div>`).join('') : ''}
+            ${hist.length ? `<details style="font-size:0.7rem;"><summary style="cursor:pointer; color:var(--muted);">Historial de cambios (${hist.length})</summary>${hist.slice().reverse().map(c => `<div style="padding:2px 0; border-bottom:1px dashed var(--border);"><span style="color:${col[c.estado] || 'inherit'}; font-weight:bold;">${c.estado}</span> ${escH(c.fecha)} &middot; ${escH(c.usuario)}<br>${escH(c.anterior_inicio || '-')} &rarr; ${escH(c.nueva_inicio)} / ${escH(c.nueva_fin)}${c.resuelto_por ? '<br>Resuelto por ' + escH(c.resuelto_por) + ' (' + escH(c.resuelto_fecha) + ')' : ''}${c.notificado ? '<br>Cliente notificado ' + escH(c.notificado) : ''}</div>`).join('')}</details>` : ''}
         </div>`;
     }
 
