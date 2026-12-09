@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.22.1</title>
+    <title>RMC Field Service - v3.22.2</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.22.1</span>
+        <span class="version-badge">Version del Software: v3.22.2</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1833,12 +1833,19 @@
                     <div class="form-group"><label>Nombre Industrial</label><input type="text" id="master-autonomo-nombre" placeholder="Nombre o Empresa"></div>
                     <div class="form-group"><label>Correo Electronico</label><input type="email" id="master-autonomo-email" placeholder="compras@proveedor.com"></div>
                     <div class="form-group"><label>Coste Hora EUR</label><input type="number" id="master-autonomo-coste" min="0" step="0.01" placeholder="0,00"></div>
+                    <div class="form-group">
+                        <label>Delegaciones Asignadas</label>
+                        <select id="master-autonomo-delegacion-add" onchange="addDelegacionToAutonomo()" style="margin-bottom:5px;">
+                            <option value="">-- Anadir Delegacion --</option>
+                        </select>
+                        <div class="multi-delegacion-container" id="autonomo-delegaciones-tags"></div>
+                    </div>
                     <div class="form-group"><label>Color Distintivo</label><input type="color" id="master-autonomo-color" value="#FF9F1C" style="width:60px; height:34px; padding:2px; cursor:pointer;"></div>
                     <button id="btn-autonomo-guardar" onclick="addMaster('autonomo')">Anadir Autonomo</button>
                     <button id="btn-autonomo-cancelar" class="secondary-btn" onclick="limpiarFormPersonal('autonomo')" style="display:none;">Cancelar</button>
                 </div>
                 <div class="report-table-wrapper">
-                    <table class="report-table"><thead><tr><th>Industrial</th><th>Email</th><th>Color</th><th>Accion</th></tr></thead><tbody id="master-autonomos-body"></tbody></table>
+                    <table class="report-table"><thead><tr><th>Industrial</th><th>Email</th><th>Delegaciones</th><th>Color</th><th>Accion</th></tr></thead><tbody id="master-autonomos-body"></tbody></table>
                 </div>
             </div>
         </div>
@@ -2600,6 +2607,12 @@
                 opts += `<option value="${d.id}">${d.nombre}</option>`;
             });
             addSel.innerHTML = opts;
+        }
+        const addSelA = document.getElementById('master-autonomo-delegacion-add');
+        if (addSelA) {
+            let optsA = '<option value="">-- Anadir Delegacion --</option>';
+            delegaciones.forEach(d => { optsA += `<option value="${d.id}">${d.nombre}</option>`; });
+            addSelA.innerHTML = optsA;
         }
     }
 
@@ -3805,6 +3818,27 @@
             return `<span class="delegacion-tag">${d ? d.nombre : did} <button onclick="removeDelegacionFromTecnico('${did}')">x</button></span>`;
         }).join('');
         document.getElementById('master-tecnico-delegaciones').value = JSON.stringify(editingTecnicoDelegaciones);
+    }
+
+    // ====================== AUTONOMOS DELEGACIONES MULTI ======================
+    let editingAutonomoDelegaciones = [];
+    function addDelegacionToAutonomo() {
+        const sel = document.getElementById('master-autonomo-delegacion-add');
+        if (!sel.value) return;
+        if (!editingAutonomoDelegaciones.includes(sel.value)) { editingAutonomoDelegaciones.push(sel.value); renderAutonomoDelegacionTags(); }
+        sel.value = '';
+    }
+    function removeDelegacionFromAutonomo(delId) {
+        editingAutonomoDelegaciones = editingAutonomoDelegaciones.filter(d => d !== delId);
+        renderAutonomoDelegacionTags();
+    }
+    function renderAutonomoDelegacionTags() {
+        const container = document.getElementById('autonomo-delegaciones-tags');
+        if (!container) return;
+        container.innerHTML = editingAutonomoDelegaciones.map(did => {
+            const d = delegaciones.find(x => x.id === did);
+            return `<span class="delegacion-tag">${escH(d ? d.nombre : did)} <button onclick="removeDelegacionFromAutonomo('${escH(did)}')">x</button></span>`;
+        }).join('');
     }
 
     // ====================== CREAR OT ======================
@@ -6869,6 +6903,7 @@
                 <tr>
                     <td><b>${a.nombre}</b></td>
                     <td>${a.email}</td>
+                    <td>${(a.delegaciones || []).map(did => { const d = delegaciones.find(x => x.id === did); return d ? d.nombre : did; }).join(', ') || '-'}</td>
                     <td><div style="width:25px;height:25px;border-radius:6px;background:${a.color || getColorForPerson(a.nombre, 'autonomo')};border:1px solid rgba(0,0,0,0.15);"></div></td>
                     <td>
                         <button class="warning-btn" style="padding:2px 6px;" onclick="cargarFormPersonal('autonomo', ${i})">Edit</button>
@@ -6911,10 +6946,10 @@
             if(!nombre || !email) return alert("Complete los datos requeridos");
 
             if(idxEl.value !== "") {
-                maestros.autonomos[parseInt(idxEl.value)] = { nombre, email, color: colorEl.value, coste_hora: parseFloat(document.getElementById('master-autonomo-coste').value) || 0 };
+                maestros.autonomos[parseInt(idxEl.value)] = { nombre, email, color: colorEl.value, delegaciones: editingAutonomoDelegaciones.slice(), coste_hora: parseFloat(document.getElementById('master-autonomo-coste').value) || 0 };
             } else {
                 const autoColor = colorEl.value || nextAvailableColor('autonomo');
-                maestros.autonomos.push({ nombre, email, color: autoColor, coste_hora: parseFloat(document.getElementById('master-autonomo-coste').value) || 0 });
+                maestros.autonomos.push({ nombre, email, color: autoColor, delegaciones: editingAutonomoDelegaciones.slice(), coste_hora: parseFloat(document.getElementById('master-autonomo-coste').value) || 0 });
             }
             limpiarFormPersonal('autonomo');
         }
@@ -6942,6 +6977,7 @@
             document.getElementById('master-autonomo-email').value = maestros.autonomos[idx].email;
             document.getElementById('master-autonomo-coste').value = (COSTES.AUTONOMO[maestros.autonomos[idx].nombre] ?? maestros.autonomos[idx].coste_hora) || '';
             document.getElementById('master-autonomo-color').value = maestros.autonomos[idx].color || nextAvailableColor('autonomo');
+            editingAutonomoDelegaciones = (maestros.autonomos[idx].delegaciones || []).slice(); renderAutonomoDelegacionTags();
             document.getElementById('btn-autonomo-guardar').innerText = "Guardar Cambios";
             document.getElementById('btn-autonomo-cancelar').style.display = "inline-block";
         }
@@ -6966,6 +7002,7 @@
             document.getElementById('master-autonomo-email').value = "";
             document.getElementById('master-autonomo-coste').value = "";
             document.getElementById('master-autonomo-color').value = "#FF9F1C";
+            editingAutonomoDelegaciones = []; renderAutonomoDelegacionTags();
             document.getElementById('btn-autonomo-guardar').innerText = "Anadir Autonomo";
             document.getElementById('btn-autonomo-cancelar').style.display = "none";
         }
