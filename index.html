@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.22.0</title>
+    <title>RMC Field Service - v3.22.1</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.22.0</span>
+        <span class="version-badge">Version del Software: v3.22.1</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1934,6 +1934,7 @@
                 <div class="form-group"><label>Perfil</label><select id="usuario-perfil" onchange="onUsuarioPerfilChange()">
                     <option value="TECNICO">Tecnico / Autonomo</option>
                     <option value="SUPERVISOR">Supervisor</option>
+                    <option value="OFICINA">Oficina / Comercial</option>
                     <option value="ADMIN">Administrador</option>
                 </select></div>
                 <div class="form-group"><label>Vincular con Personal</label><select id="usuario-vinculo">
@@ -1942,6 +1943,7 @@
                     <optgroup label="Autonomos" id="usuario-vinculo-autonomos"></optgroup>
                 </select></div>
                 <div class="form-group" id="usuario-delegacion-container" style="display:none;"><label>Delegacion Asignada</label><select id="usuario-delegacion"><option value="">-- Todas las delegaciones --</option></select></div>
+                <div class="form-group" id="usuario-delegaciones-container" style="display:none;"><label>Delegaciones (Oficina / Comercial)</label><div id="usuario-delegaciones-lista" style="display:flex; flex-wrap:wrap; gap:10px;"></div></div>
                 <div class="form-group" style="flex-direction:row; align-items:center; gap:5px; padding-bottom:5px; min-width: 120px;">
                     <input type="checkbox" id="usuario-activo" checked style="width:16px; height:16px; cursor:pointer;">
                     <label for="usuario-activo" style="cursor:pointer; font-size:0.85rem;">Usuario Activo</label>
@@ -2375,6 +2377,7 @@
         if (!currentUser) return;
         if (currentUser.perfil === 'ADMIN') badge.textContent = 'Administrador (Acceso Total)';
         else if (currentUser.perfil === 'SUPERVISOR') badge.textContent = 'Supervisor - Delegacion: ' + (currentUser.delegacion || 'Todas');
+        else if (currentUser.perfil === 'OFICINA') badge.textContent = 'Oficina - Delegaciones: ' + (String(currentUser.delegacion || '').split(',').filter(Boolean).map(id => (delegaciones.find(d => d.id === id) || {}).nombre || id).join(', ') || 'ninguna');
         else badge.textContent = currentUser.vinculo ? 'Operario: ' + currentUser.vinculo : 'Tecnico';
     }
 
@@ -2407,6 +2410,7 @@
         let result = obras.slice();
 
         if (currentUser.perfil === 'SUPERVISOR') return obras; // el supervisor ve todo (y puede ser tecnico asignado)
+        if (currentUser.perfil === 'OFICINA') { const ds = String(currentUser.delegacion || '').split(',').filter(Boolean); return obras.filter(o => ds.includes(o.delegacion)); }
 
         // Operarios solo ven los trabajos OT o Tomas de datos en las que estan imputados
         if (currentUser.vinculo) {
@@ -3564,6 +3568,13 @@
             delContainer.style.display = 'none';
             document.getElementById('usuario-delegacion').value = '';
         }
+        const dc = document.getElementById('usuario-delegaciones-container');
+        if (dc) { dc.style.display = perfil === 'OFICINA' ? '' : 'none'; if (perfil === 'OFICINA') poblarDelegacionesOficina(); }
+    }
+    function poblarDelegacionesOficina(sel) {
+        const lista = document.getElementById('usuario-delegaciones-lista'); if (!lista) return;
+        sel = sel || [...document.querySelectorAll('.usr-del-chk:checked')].map(c => c.value);
+        lista.innerHTML = delegaciones.length ? delegaciones.map(d => `<label style="display:flex; gap:4px; align-items:center; font-size:0.8rem;"><input type="checkbox" class="usr-del-chk" value="${escH(d.id)}" ${sel.includes(d.id) ? 'checked' : ''}>${escH(d.nombre)}</label>`).join('') : '<span style="font-size:0.8rem; color:var(--text-muted);">No hay delegaciones creadas (Configuraciones Maestras > Delegaciones).</span>';
     }
 
     function renderUsuariosTab() {
@@ -3626,7 +3637,9 @@
         const nombre = nombreIn.value.trim();
         const perfil = perfilIn.value;
         const vinculo = vinculoIn.value;
-        const delegacion = perfil === 'SUPERVISOR' ? delegacionIn.value : '';
+        const delOf = [...document.querySelectorAll('.usr-del-chk:checked')].map(c => c.value);
+        if (perfil === 'OFICINA' && !delOf.length) { alert('Seleccione al menos una delegacion para el perfil Oficina / Comercial.'); return; }
+        const delegacion = perfil === 'OFICINA' ? delOf.join(',') : (perfil === 'SUPERVISOR' ? delegacionIn.value : '');
         const activo = activoIn.checked;
 
         if (!email || !nombre) {
@@ -3695,6 +3708,7 @@
         document.getElementById('usuario-activo').checked = u.activo !== false;
 
         onUsuarioPerfilChange();
+        if (u.perfil === 'OFICINA') poblarDelegacionesOficina(String(u.delegacion || '').split(',').filter(Boolean));
 
         const p = u.permisos || {};
         document.getElementById('perm-kanban-ver').checked = p.kanban ? p.kanban.ver : true;
@@ -3719,6 +3733,7 @@
         document.getElementById('usuario-email').value = "";
         document.getElementById('usuario-nombre').value = "";
         document.getElementById('usuario-perfil').value = "TECNICO";
+        document.querySelectorAll('.usr-del-chk').forEach(c => { c.checked = false; });
         document.getElementById('usuario-vinculo').value = "";
         document.getElementById('usuario-delegacion').value = "";
         document.getElementById('usuario-activo').checked = true;
@@ -7915,7 +7930,7 @@
         if (!nombre || !email || !pw) { err.textContent = 'Complete todos los campos.'; return; }
         if (pw !== pw2) { err.textContent = 'Las contrasegnas no coinciden.'; return; }
         const v = validarPassword(pw); if (v) { err.textContent = v; return; }
-        const { error } = await SYNC.sb.auth.signUp({ email, password: pw, options: { data: { nombre } } });
+        const { error } = await SYNC.sb.auth.signUp({ email, password: pw, options: { data: { nombre }, emailRedirectTo: window.location.origin + window.location.pathname } });
         if (error) { err.textContent = 'No se pudo crear la cuenta: ' + error.message; return; }
         await SYNC.sb.auth.signOut();
         err.style.display = 'none';
