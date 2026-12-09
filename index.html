@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.22.2</title>
+    <title>RMC Field Service - v3.22.3</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -915,6 +915,7 @@
         .email-btn { background: #8e44ad; font-size: 0.75rem; padding: 4px 8px; color: white; width: auto; }
         .email-btn:hover { background: #9b59b6; }
         .danger-btn { background: var(--danger); font-size: 0.75rem; padding: 4px 8px; width: auto; }
+        body.sin-eliminar .btn-eliminar-ficha { display: none !important; }
         .btn-eliminar-ficha, .card-header .btn-eliminar-ficha {
             background: #d90429 !important; color: #fff !important;
             border: 2px solid var(--surface) !important; font-weight: 800; letter-spacing: .3px;
@@ -1476,7 +1477,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.22.2</span>
+        <span class="version-badge">Version del Software: v3.22.3</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -5389,6 +5390,7 @@
     }
 
     function eliminarFichaCompleta(id_ot) {
+        if (!puedeEliminarFichas()) { alert('Solo un supervisor o administrador puede eliminar fichas.'); return; }
         const respuesta = prompt(`ATENCION: va a eliminar por completo la OT ${id_ot}.\nEsta accion destruira todos sus registros (pedidos, tareas, fechas...) y no se puede deshacer.\n\nPara confirmar, escriba BORRAR (en mayusculas):`);
         if (respuesta === null) return;
         if (respuesta.trim() !== 'BORRAR') {
@@ -8082,7 +8084,10 @@
     function esAdminDatos() { return !!currentUser && currentUser.perfil === 'ADMIN'; }
     function puedeImportarDatos() { return esAdminDatos(); }
     function avisoSoloAdmin() { alert('Solo los usuarios con perfil ADMIN pueden importar o exportar datos.'); }
+    // Solo ADMIN y SUPERVISOR pueden eliminar fichas (cambie aqui la regla si hace falta)
+    function puedeEliminarFichas() { return !!currentUser && (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR'); }
     function actualizarMenuDatos() {
+        document.body.classList.toggle('sin-eliminar', !puedeEliminarFichas());
         const m = document.getElementById('datos-menu');
         if (m) m.style.display = esAdminDatos() ? '' : 'none';
     }
