@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.25.0</title>
+    <title>RMC Field Service - v3.26.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.25.0</span>
+        <span class="version-badge">Version del Software: v3.26.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -6368,6 +6368,19 @@
         }
         refrescarVistaDespuesDeImportar();
     }
+    // Que tipo de personal ejecuta la OT: decide si procede "Pedido Autonomo" o "FH"
+    function tipoOperarioObra(o) {
+        if (o.tipo_personal === 'AUTONOMO' && o.id_autonomo) return 'AUTONOMO';
+        if (o.tipo_personal === 'TECNICO' && o.id_tecnico) return 'TECNICO';
+        if (o.id_autonomo && !o.id_tecnico) return 'AUTONOMO';
+        if (o.id_tecnico && !o.id_autonomo) return 'TECNICO';
+        return '';
+    }
+    async function enlacesPedidoOperario(obra) {
+        const info = await enlacesDocumentosTexto(obra, ['toma_datos', 'inspeccion_periodica', 'presupuesto'], 'DOCUMENTOS DE INFORMACION (Google Drive)');
+        const entrega = await enlacesDocumentosTexto(obra, ['acta_garantia', 'pruebas_finales', 'salida_almacen'], 'DOCUMENTOS DE ENTREGA (Google Drive)');
+        return info + entrega;
+    }
     function aplicarEco(o) {
         const e = ECO[o.id_ot] || {}, A = e.AUTONOMO, T = e.TECNICO, g = (x, id) => (x && x.tv && x.tv[id] != null ? x.tv[id] : undefined);
         (o.trabajos_valorados || []).forEach(tv => {
@@ -6448,6 +6461,8 @@
         const id = obra.id_ot;
         const tu = tipoUsuarioPersonal(), verAut = tu === 'ALL' || tu === 'AUTONOMO', verTec = tu === 'ALL' || tu === 'TECNICO', verTotal = tu === 'ALL' || tu === obra.tipo_personal;
         const fmt = n => (Number(n) || 0).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' EUR';
+        const tipoOp = tipoOperarioObra(obra);
+        const motivoNo = tipoOp === 'TECNICO' ? 'Esta OT tiene un tecnico propio asignado: use FH' : tipoOp === 'AUTONOMO' ? 'Esta OT tiene un autonomo asignado: use Pedido Autonomo' : 'Asigne primero un autonomo o un tecnico propio (y su tipo de personal)';
         const bloques = obra.trabajos_valorados.map(tv => {
             const tareasH = (tv.tareas || []).map(t => `
                 <div style="display:flex; align-items:center; gap:4px; margin-bottom:3px; background:var(--panel2); padding:4px; border-radius:4px; border:1px solid var(--line2);">
@@ -6479,8 +6494,8 @@
                     <button style="padding:3px 8px; font-size:0.7rem;" onclick="agregarTareaValorada('${id}', '${tv.id}')">+ Anadir</button>
                 </div>
                 <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                    <button class="offer-btn" style="flex:1; font-size:0.72rem; padding:5px; background:#e67e22; margin-top:0; min-width:100px;" onclick="mostrarModalPedidoAutonomo('${id}', '${tv.id}')" title="Solicitar pedido a autonomo">Pedido Autonomo</button>
-                    <button class="action-btn" style="flex:1; font-size:0.72rem; padding:5px; background:#8e44ad; margin-top:0; min-width:100px;" onclick="asignarFueraHoras('${id}', '${tv.id}')" title="Asignar fuera de horas a tecnico propio">FH</button>
+                    <button class="offer-btn" style="flex:1; font-size:0.72rem; padding:5px; background:#e67e22; margin-top:0; min-width:100px;" onclick="mostrarModalPedidoAutonomo('${id}', '${tv.id}')" ${tipoOp === 'AUTONOMO' ? '' : 'disabled style="flex:1; font-size:0.72rem; padding:5px; background:#7f8c8d; margin-top:0; min-width:100px; opacity:.45; cursor:not-allowed;"'} title="${tipoOp === 'AUTONOMO' ? 'Solicitar pedido a autonomo' : motivoNo}">Pedido Autonomo</button>
+                    <button class="action-btn" style="flex:1; font-size:0.72rem; padding:5px; background:#8e44ad; margin-top:0; min-width:100px;" onclick="asignarFueraHoras('${id}', '${tv.id}')" ${tipoOp === 'TECNICO' ? '' : 'disabled style="flex:1; font-size:0.72rem; padding:5px; background:#7f8c8d; margin-top:0; min-width:100px; opacity:.45; cursor:not-allowed;"'} title="${tipoOp === 'TECNICO' ? 'Asignar fuera de horas a tecnico propio' : motivoNo}">FH</button>
                     <button class="danger-btn" style="flex:0 0 auto; font-size:0.72rem; padding:5px 10px; margin-top:0;" onclick="eliminarTrabajoValorado('${id}', '${tv.id}')" title="Eliminar este trabajo valorado">Del</button>
                 </div>
                 ${mAut}${mFh}
@@ -6744,8 +6759,9 @@
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
         if(!obra) return;
+        { const t = tipoOperarioObra(obra); if (t !== 'AUTONOMO') { alert(t === 'TECNICO' ? 'Esta OT tiene un tecnico propio asignado: use la opcion FH.' : 'Asigne primero un autonomo a la OT.'); return; } }
         window.__enlacesDriveMail = '';
-        enlacesDocumentosTexto(obra, DRIVE_ALL.map(x => x.k)).then(t => { window.__enlacesDriveMail = t; });
+        enlacesPedidoOperario(obra).then(t => { window.__enlacesDriveMail = t; });
 
         const existingModal = document.getElementById('modal-pedido-autonomo');
         if(existingModal) existingModal.remove();
@@ -6845,10 +6861,11 @@
         window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
     }
 
-    function asignarFueraHoras(id_ot, tvId) {
+    async function asignarFueraHoras(id_ot, tvId) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
         if(!obra) return;
+        { const t = tipoOperarioObra(obra); if (t !== 'TECNICO') { alert(t === 'AUTONOMO' ? 'Esta OT tiene un autonomo asignado: use Pedido Autonomo.' : 'Asigne primero un tecnico propio a la OT.'); return; } }
         if(!obra.id_tecnico) {
             alert("No hay ningun tecnico propio asignado a esta obra. Por favor, asigne un tecnico primero.");
             return;
@@ -6865,8 +6882,9 @@
             : 'IMPORTE TOTAL DE LOS TRABAJOS: A convenir';
         const asunto = `ASIGNACIÓN FUERA DE HORARIO - OT: ${id_ot}${getEquipoSuffix(obra)}`;
         const cuerpo = `Estimado ${obra.id_tecnico},\n\nSe le ha asignado la siguiente obra FUERA DE HORARIO:\n\nOT: ${id_ot}\nDIRECCIÓN: ${obra.direccion}\nFECHA INICIO: ${obra.fecha_inicio || 'Por definir'}\nFECHA FIN: ${obra.fecha_fin || 'Por definir'}\n\nTAREAS VALORADAS:\n${tareasTexto}\n\n${importeTexto}\n\nPor favor, confirme su disponibilidad.\n\nAtentamente,\nRMC Field Service`;
+        const enlacesDrive = await enlacesPedidoOperario(obra);
         marcarTVLanzado(id_ot, tvId, 'fh');
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo + enlacesDrive)}`;
     }
 
     function toggleDocumentacionFirmada(id_ot, valorChecked) {
@@ -7453,7 +7471,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.25.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.26.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -8384,7 +8402,7 @@
         return f;
     }
     // Texto con enlaces "cualquiera con el enlace" de los documentos indicados, para pegar en los correos.
-    async function enlacesDocumentosTexto(obra, claves) {
+    async function enlacesDocumentosTexto(obra, claves, titulo) {
         const docs = obra.documentos || {}, lineas = [], nuevos = [];
         for (const k of claves) {
             const d = docs[k]; if (!d || !d.file_id) continue;
@@ -8394,7 +8412,7 @@
             lineas.push(ok ? `- ${t}: https://drive.google.com/file/d/${d.file_id}/view` : `- ${t}: ${d.nombre} (enlace no disponible)`);
         }
         if (nuevos.length) editarObraToma(obra.id_ot, o => nuevos.forEach(k => { if (o.documentos && o.documentos[k]) o.documentos[k].publico = true; }));
-        return lineas.length ? '\n\n--- DOCUMENTOS (Google Drive) ---\n' + lineas.join('\n') : '';
+        return lineas.length ? '\n\n--- ' + (titulo || 'DOCUMENTOS (Google Drive)') + ' ---\n' + lineas.join('\n') : '';
     }
     async function driveFetch(body, comoJson) {
         const { data } = await SYNC.sb.auth.getSession();
