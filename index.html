@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.26.0</title>
+    <title>RMC Field Service - v3.27.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.26.0</span>
+        <span class="version-badge">Version del Software: v3.27.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -3019,8 +3019,21 @@
         if (iD < 0) return false;
         const dir = iD > iA ? 1 : -1;
 
+        if (dir > 0 && actual === 'PLANIFICAR_REALIZACION') {
+            // Desde Planificar Realizacion solo hay una salida valida segun el tipo de personal de la OT
+            const t = tipoOperarioObra(obra), permitido = t === 'AUTONOMO' ? 'TRABAJOS_PLANIFICADOS' : t === 'TECNICO' ? 'ASIGNADA' : '';
+            if (permitido && destinoId !== permitido) {
+                alert(`Esta OT es de ${t === 'AUTONOMO' ? 'autonomo' : 'tecnico propio'}: desde "${FASES_NOMBRES[actual] || actual}" solo puede pasar a "${FASES_NOMBRES[permitido] || permitido}".`);
+                return false;
+            }
+        }
         if (dir > 0) {
             const avisos = [];
+            if (destinoId === 'TRABAJOS_PLANIFICADOS' || destinoId === 'ASIGNADA') {
+                const t = tipoOperarioObra(obra), tvs = obra.trabajos_valorados || [], campo = t === 'TECNICO' ? 'lanzado_fh_fecha' : 'lanzado_autonomo_fecha', nom = t === 'TECNICO' ? 'FH' : 'Pedido Autonomo';
+                if (!tvs.length) avisos.push(`No hay trabajos valorados: no se ha lanzado ningun ${nom}`);
+                else { const sin = tvs.filter(tv => !tv[campo]); if (sin.length) avisos.push(`${sin.length} de ${tvs.length} trabajo(s) valorado(s) sin ${nom} lanzado`); }
+            }
             (fasesFlujo[iD].requisitos || []).forEach(r => {
                 if (FASES_REQUISITOS[r] && !FASES_REQUISITOS[r].ok(obra)) avisos.push(FASES_REQUISITOS[r].txt);
             });
@@ -6372,8 +6385,8 @@
     function tipoOperarioObra(o) {
         if (o.tipo_personal === 'AUTONOMO' && o.id_autonomo) return 'AUTONOMO';
         if (o.tipo_personal === 'TECNICO' && o.id_tecnico) return 'TECNICO';
-        if (o.id_autonomo && !o.id_tecnico) return 'AUTONOMO';
-        if (o.id_tecnico && !o.id_autonomo) return 'TECNICO';
+        if (o.id_tecnico) return 'TECNICO';
+        if (o.id_autonomo) return 'AUTONOMO';
         return '';
     }
     async function enlacesPedidoOperario(obra) {
@@ -7471,7 +7484,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.26.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.27.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -7685,6 +7698,10 @@
         const obra = oasMap[id_ot];
         if(!obra) return;
 
+        { // Hacia delante: mismas comprobaciones, avisos y confirmaciones que con los botones
+            const iA = fasesFlujo.findIndex(f => f.id === (obra.estado_workflow || 'ACTIVO')), iD = fasesFlujo.findIndex(f => f.id === nuevoEstado);
+            if (iA >= 0 && iD > iA) { aplicarCambioFase(obra, nuevoEstado); renderKanban(); return; }
+        }
         if (nuevoEstado !== (obra.estado_workflow || 'ACTIVO')) marcarChecksHasta(obra, nuevoEstado);
         obra.estado_workflow = nuevoEstado;
         if(nuevoEstado === 'FINALIZADO') {
