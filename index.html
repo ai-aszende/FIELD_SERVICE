@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.22.5</title>
+    <title>RMC Field Service - v3.23.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1477,7 +1477,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.22.5</span>
+        <span class="version-badge">Version del Software: v3.23.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1951,7 +1951,7 @@
                     <optgroup label="Autonomos" id="usuario-vinculo-autonomos"></optgroup>
                 </select></div>
                 <div class="form-group" id="usuario-delegacion-container" style="display:none;"><label>Delegacion Asignada</label><select id="usuario-delegacion"><option value="">-- Todas las delegaciones --</option></select></div>
-                <div class="form-group" id="usuario-delegaciones-container" style="display:none;"><label>Delegaciones (Oficina / Comercial)</label><div id="usuario-delegaciones-lista" style="display:flex; flex-wrap:wrap; gap:10px;"></div></div>
+                <div class="form-group" id="usuario-delegaciones-container" style="display:none;"><label>Delegaciones asignadas (Supervisor / Oficina / Comercial)</label><div id="usuario-delegaciones-lista" style="display:flex; flex-wrap:wrap; gap:10px;"></div></div>
                 <div class="form-group" style="flex-direction:row; align-items:center; gap:5px; padding-bottom:5px; min-width: 120px;">
                     <input type="checkbox" id="usuario-activo" checked style="width:16px; height:16px; cursor:pointer;">
                     <label for="usuario-activo" style="cursor:pointer; font-size:0.85rem;">Usuario Activo</label>
@@ -2387,7 +2387,7 @@
         const badge = document.getElementById('user-role-badge');
         if (!currentUser) return;
         if (currentUser.perfil === 'ADMIN') badge.textContent = 'Administrador (Acceso Total)';
-        else if (currentUser.perfil === 'SUPERVISOR') badge.textContent = 'Supervisor - Delegacion: ' + (currentUser.delegacion || 'Todas');
+        else if (currentUser.perfil === 'SUPERVISOR') badge.textContent = 'Supervisor - Delegaciones: ' + (String(currentUser.delegacion || '').split(',').filter(Boolean).map(id => (delegaciones.find(d => d.id === id) || {}).nombre || id).join(', ') || 'ninguna');
         else if (currentUser.perfil === 'OFICINA') badge.textContent = 'Oficina - Delegaciones: ' + (String(currentUser.delegacion || '').split(',').filter(Boolean).map(id => (delegaciones.find(d => d.id === id) || {}).nombre || id).join(', ') || 'ninguna');
         else badge.textContent = currentUser.vinculo ? 'Operario: ' + currentUser.vinculo : 'Tecnico';
     }
@@ -2414,24 +2414,20 @@
         return sec ? sec.ver : false;
     }
 
+    // Regla de visibilidad:
+    //  - ADMIN: todo.
+    //  - SUPERVISOR y OFICINA/COMERCIAL: las OT de sus delegaciones asignadas (el supervisor, ademas, las que tenga asignadas como tecnico).
+    //  - TECNICO / AUTONOMO: solo lo asignado a ellos (tecnico, autonomo o destinatario de la toma de datos). Sin vinculo: nada.
     function filtrarPorPermisos(obras) {
         if (!currentUser) return [];
         if (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'ADMINISTRADOR') return obras;
-
-        let result = obras.slice();
-
-        if (currentUser.perfil === 'SUPERVISOR') return obras; // el supervisor ve todo (y puede ser tecnico asignado)
-        if (currentUser.perfil === 'OFICINA') { const ds = String(currentUser.delegacion || '').split(',').filter(Boolean); return obras.filter(o => ds.includes(o.delegacion)); }
-
-        // Operarios solo ven los trabajos OT o Tomas de datos en las que estan imputados
-        if (currentUser.vinculo) {
-            result = result.filter(o => {
-                if (o.id_tecnico === currentUser.vinculo || o.id_autonomo === currentUser.vinculo) return true;
-                if (o.toma_datos_destinatario === currentUser.vinculo) return true;
-                return false;
-            });
+        const v = currentUser.vinculo || '';
+        const asignada = o => !!v && (o.id_tecnico === v || o.id_autonomo === v || o.toma_datos_destinatario === v);
+        if (currentUser.perfil === 'SUPERVISOR' || currentUser.perfil === 'OFICINA') {
+            const ds = String(currentUser.delegacion || '').split(',').map(x => x.trim()).filter(Boolean);
+            return obras.filter(o => (o.delegacion && ds.includes(o.delegacion)) || asignada(o));
         }
-        return result;
+        return obras.filter(asignada);
     }
 
     // ====================== FILTROS COMUNES DE OBRAS (Delegacion / Numero OT / Operario / Autonomo) ======================
@@ -3586,7 +3582,9 @@
             document.getElementById('usuario-delegacion').value = '';
         }
         const dc = document.getElementById('usuario-delegaciones-container');
-        if (dc) { dc.style.display = perfil === 'OFICINA' ? '' : 'none'; if (perfil === 'OFICINA') poblarDelegacionesOficina(); }
+        const multi = perfil === 'OFICINA' || perfil === 'SUPERVISOR';
+        if (dc) { dc.style.display = multi ? '' : 'none'; if (multi) poblarDelegacionesOficina(); }
+        delContainer.style.display = 'none';
     }
     function poblarDelegacionesOficina(sel) {
         const lista = document.getElementById('usuario-delegaciones-lista'); if (!lista) return;
@@ -3621,7 +3619,7 @@
                     <td>${u.nombre || '-'}</td>
                     <td><span class="version-badge" style="background:${u.perfil === 'ADMIN' ? '#c0392b' : u.perfil === 'SUPERVISOR' ? '#e67e22' : '#34495e'};">${u.perfil}</span></td>
                     <td>${vinculoLabel || '-'}</td>
-                    <td>${u.delegacion || '-'}</td>
+                    <td>${String(u.delegacion || '').split(',').filter(Boolean).map(id => (delegaciones.find(d => d.id === id) || {}).nombre || id).join(', ') || '-'}</td>
                     <td>${u.activo ? 'Si' : 'No'}</td><td>${u.ultimo_acceso ? new Date(u.ultimo_acceso).toLocaleString('es-ES') : '-'}</td>
                     ${USE_SUPABASE ? `<td>${u.activo ? '<span style="color:var(--success);">Acceso activo</span>' : '<span style="color:var(--warn); font-weight:bold;">Pendiente de activar</span>'}</td>
                     <td>
@@ -3655,8 +3653,8 @@
         const perfil = perfilIn.value;
         const vinculo = vinculoIn.value;
         const delOf = [...document.querySelectorAll('.usr-del-chk:checked')].map(c => c.value);
-        if (perfil === 'OFICINA' && !delOf.length) { alert('Seleccione al menos una delegacion para el perfil Oficina / Comercial.'); return; }
-        const delegacion = perfil === 'OFICINA' ? delOf.join(',') : (perfil === 'SUPERVISOR' ? delegacionIn.value : '');
+        if ((perfil === 'OFICINA' || perfil === 'SUPERVISOR') && !delOf.length) { alert('Seleccione al menos una delegacion para este perfil.'); return; }
+        const delegacion = (perfil === 'OFICINA' || perfil === 'SUPERVISOR') ? delOf.join(',') : '';
         const activo = activoIn.checked;
 
         if (!email || !nombre) {
@@ -3726,7 +3724,7 @@
         document.getElementById('usuario-activo').checked = u.activo !== false;
 
         onUsuarioPerfilChange();
-        if (u.perfil === 'OFICINA') poblarDelegacionesOficina(String(u.delegacion || '').split(',').filter(Boolean));
+        if (u.perfil === 'OFICINA' || u.perfil === 'SUPERVISOR') poblarDelegacionesOficina(String(u.delegacion || '').split(',').filter(Boolean));
 
         const p = u.permisos || {};
         document.getElementById('perm-kanban-ver').checked = p.kanban ? p.kanban.ver : true;
