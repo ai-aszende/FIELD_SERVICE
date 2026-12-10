@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.24.0</title>
+    <title>RMC Field Service - v3.25.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.24.0</span>
+        <span class="version-badge">Version del Software: v3.25.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -3024,6 +3024,15 @@
             (fasesFlujo[iD].requisitos || []).forEach(r => {
                 if (FASES_REQUISITOS[r] && !FASES_REQUISITOS[r].ok(obra)) avisos.push(FASES_REQUISITOS[r].txt);
             });
+            // Materiales de la toma de datos sin solicitar al pasar mas alla de "Solicitar material"
+            const iMat = fasesFlujo.findIndex(f => f.id === 'MATERIAL_SOLICITADO');
+            if (iMat >= 0 && iD > iMat) {
+                const pend = materialesSinPedir(obra);
+                for (let k = avisos.length - 1; k >= 0; k--) if (/materiales de la toma de datos pedidos/i.test(avisos[k])) avisos.splice(k, 1); // se sustituye por el aviso detallado
+                if (pend.length) avisos.push(`Quedan ${pend.length} material(es) de la toma de datos SIN SOLICITAR (${pend.slice(0, 4).map(m => m.nombre).join(', ')}${pend.length > 4 ? '...' : ''})`);
+                const sinArt = defectosSinArticulo(obra);
+                if (sinArt.length && !avisos.some(a => /defectos tienen articulo/i.test(a))) avisos.push(`${sinArt.length} defecto(s) de la toma de datos sin articulo definido`);
+            }
             // Fases de operario omitidas por no haber operario asignado.
             if (!obra.id_tecnico && !obra.id_autonomo) {
                 const omitidas = fasesFlujo.slice(iA + 1, iD).filter(f => f.activa && (f.condicion === 'autonomo' || f.condicion === 'tecnico'));
@@ -4131,7 +4140,7 @@
                     ` : `
                     <div style="display:flex; gap:3px;">
                         <input type="text" placeholder="Anadir articulo..." id="add-art-name-${obra.id_ot}-${p.id_pedido}" style="padding:3px; font-size:0.7rem;" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarArticuloAPedido('${obra.id_ot}', '${p.id_pedido}');}">
-                        <button style="padding:2px 6px; font-size:0.7rem;" onclick="agregarArticuloAPedido('${obra.id_ot}', '${p.id_pedido}')">+</button>
+                        <button style="padding:2px 6px; font-size:0.7rem;" onclick="abrirSelectorMaterialesPedido('${obra.id_ot}', '${p.id_pedido}')" title="Anadir el articulo escrito, o elegir materiales pendientes de la toma de datos">+${materialesSinPedir(obra).length ? ' <span style="background:var(--warn);color:#000;border-radius:999px;padding:0 5px;font-size:0.6rem;">' + materialesSinPedir(obra).length + '</span>' : ''}</button>
                     </div>
                     `}
                     <table class="card-table">
@@ -7119,12 +7128,13 @@
                     id: row.id_articulo,
                     nombre: row.nombre_articulo || "",
                     estado: row.estado_articulo || "PENDIENTE",
-                    llevado_fecha: row.llevado_fecha_articulo || ""
+                    llevado_fecha: row.llevado_fecha_articulo || "",
+                    material_id: row.material_id || ""
                 });
             }
         });
         Object.values(obras).forEach(o => asegurarTrabajosValorados(o));
-        Object.values(obras).forEach(o => { if (ECO_ON) { aplicarEco(o); return; } if ((o.trabajos_valorados || []).some(tv => tv.horas !== undefined && tv.horas !== '')) { aplicarCostesTrabajos(o); o.importe_trabajos = o.trabajos_valorados.reduce((t, tv) => t + (parseFloat(tv.importe) || 0), 0); } });
+        Object.values(obras).forEach(o => { sincronizarMaterialesPedidos(o); if (ECO_ON) { aplicarEco(o); return; } if ((o.trabajos_valorados || []).some(tv => tv.horas !== undefined && tv.horas !== '')) { aplicarCostesTrabajos(o); o.importe_trabajos = o.trabajos_valorados.reduce((t, tv) => t + (parseFloat(tv.importe) || 0), 0); } });
         return obras;
     }
 
@@ -7283,6 +7293,7 @@
                             estado_articulo: art.estado,
                             fecha_lanzado_pedido: p.lanzado_fecha || "",
                             llevado_fecha_articulo: art.llevado_fecha || "",
+                            material_id: art.material_id || "",
                             pedidos: obra.pedidos
                         });
                     });
@@ -7442,7 +7453,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.24.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.25.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -8225,7 +8236,7 @@
             let n = 0;
             o.lineas_toma.forEach(l => materialesDeLinea(l).forEach(m => {
                 if (!m.pedido && sel.includes(m.id)) {
-                    ped.articulos.push({ id: 'ART-' + Date.now().toString().slice(-4) + (n++), nombre: `${m.cantidad} x ${m.nombre} (${l.texto})`, estado: 'PENDIENTE' });
+                    ped.articulos.push({ id: 'ART-' + Date.now().toString().slice(-4) + (n++), nombre: `${m.cantidad} x ${m.nombre} (${l.texto})`, estado: 'PENDIENTE', material_id: m.id });
                     m.pedido = idp;
                 }
             }));
@@ -8532,6 +8543,57 @@
     }
     const _renderReporteMaterialesBase = renderReporteMateriales;
     renderReporteMateriales = function () { _renderReporteMaterialesBase(); renderMaterialesPorPedirOT(); };
+
+    // ---------- v3.25 Materiales de la toma de datos <-> pedidos ----------
+    // El estado "pedido" de cada material se deduce de los articulos de pedido que lo referencian (material_id):
+    // si se elimina el articulo o el pedido, el material vuelve a quedar pendiente de solicitar.
+    function sincronizarMaterialesPedidos(o) {
+        const usados = {};
+        (o.pedidos || []).forEach(p => (p.articulos || []).forEach(a => { if (a.material_id) usados[a.material_id] = p.id_pedido; }));
+        (o.lineas_toma || []).forEach(l => (l.materiales || []).concat(...(l.articulos || []).map(a => a.materiales || [])).forEach(m => {
+            if (usados[m.id]) { m.pedido = usados[m.id]; return; }
+            if (m.pedido) { // pedidos generados con versiones anteriores: se enlazan por nombre
+                const p = (o.pedidos || []).find(x => x.id_pedido === m.pedido), nom = `${m.cantidad} x ${m.nombre} (${l.texto})`;
+                const a = p && (p.articulos || []).find(x => x.nombre === nom && !x.material_id);
+                if (a) { a.material_id = m.id; return; }
+            }
+            m.pedido = '';
+        }));
+    }
+    function abrirSelectorMaterialesPedido(id_ot, id_pedido) {
+        const inp = document.getElementById(`add-art-name-${id_ot}-${id_pedido}`);
+        if (inp && inp.value.trim()) { agregarArticuloAPedido(id_ot, id_pedido); return; }
+        const o = mapDatasetToObras()[id_ot]; if (!o) return;
+        const ped = (o.pedidos || []).find(p => p.id_pedido === id_pedido); if (!ped) return;
+        if (ped.lanzado_fecha) { alert('Este pedido ya fue lanzado (' + ped.lanzado_fecha + ') y no admite mas articulos.\n\nCree un nuevo pedido con "Generar Nuevo Pedido".'); return; }
+        normalizarLineasToma(o);
+        const grupos = o.lineas_toma.map(l => ({ l, pend: materialesDeLinea(l).filter(m => !m.pedido) })).filter(g => g.pend.length);
+        if (!grupos.length) { alert('No hay materiales de la toma de datos pendientes de solicitar.\nEscriba el nombre del articulo en la casilla y pulse +.'); return; }
+        const d = document.createElement('div'); d.id = 'modal-sel-mat';
+        d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2100;display:flex;align-items:center;justify-content:center;padding:12px;';
+        d.innerHTML = `<div style="background:var(--pop);color:var(--text);border:1px solid var(--border);border-radius:10px;max-width:560px;width:100%;max-height:85vh;overflow:auto;padding:14px;">
+            <b>Materiales de la toma de datos por solicitar &middot; OT ${id_ot}</b>
+            <div style="font-size:0.75rem;color:var(--text-muted);margin:4px 0 8px;">Marque los que va a incluir en este pedido. Los demas quedan pendientes para otro pedido.</div>
+            ${grupos.map(g => `<div style="margin-bottom:6px;"><div style="font-weight:bold;font-size:0.8rem;">${escH(g.l.texto)}</div>${g.pend.map(m => `<label style="display:flex;gap:6px;align-items:center;margin-left:10px;font-size:0.8rem;"><input type="checkbox" class="sel-mat-chk" value="${m.id}" checked> ${escH(m.cantidad)} x ${escH(m.nombre)}</label>`).join('')}</div>`).join('')}
+            <div style="display:flex;gap:8px;margin-top:10px;"><button class="action-btn" onclick="confirmarSelectorMateriales('${id_ot}','${escH(id_pedido)}')">Anadir al pedido</button>
+            <button onclick="document.getElementById('modal-sel-mat').remove()">Cancelar</button></div></div>`;
+        document.body.appendChild(d);
+    }
+    function confirmarSelectorMateriales(id_ot, id_pedido) {
+        const sel = [...document.querySelectorAll('#modal-sel-mat .sel-mat-chk:checked')].map(c => c.value);
+        const m0 = document.getElementById('modal-sel-mat'); if (m0) m0.remove();
+        if (!sel.length) return;
+        editarObraToma(id_ot, o => {
+            const ped = (o.pedidos || []).find(p => p.id_pedido === id_pedido); if (!ped) return;
+            let n = 0;
+            o.lineas_toma.forEach(l => materialesDeLinea(l).forEach(m => {
+                if (sel.includes(m.id) && !m.pedido) {
+                    ped.articulos.push({ id: 'ART-' + Date.now().toString().slice(-4) + (n++), nombre: `${m.cantidad} x ${m.nombre} (${l.texto})`, estado: 'PENDIENTE', material_id: m.id });
+                    m.pedido = id_pedido;
+                }
+            }));
+        });
+    }
 
     window.onload = function() {
         if (USE_SUPABASE) { initSupabase(); return; }
