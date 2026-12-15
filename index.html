@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.36.0</title>
+    <title>RMC Field Service - v3.37.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.36.0</span>
+        <span class="version-badge">Version del Software: v3.37.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1791,6 +1791,7 @@
         <button class="subtab-btn" onclick="switchSubTab('maestros-estructura')">Estructura Interna de Datos</button>
         <button class="subtab-btn" onclick="switchSubTab('maestros-fases')">Logica de Avance de Fases</button>
         <button class="subtab-btn" onclick="switchSubTab('maestros-ingenieria')">Miembros de Ingenieria</button>
+        <button class="subtab-btn" onclick="switchSubTab('maestros-plantillas')" id="subtab-btn-plantillas" style="display:none;">Plantillas de correo</button>
     </div>
 
     <div id="subtab-maestros-personal" class="subtab-content active">
@@ -2801,6 +2802,10 @@
     }
 
     function switchSubTab(subTabName) {
+        if (subTabName === 'maestros-plantillas') {
+            document.querySelectorAll('.subtab-btn').forEach(b => b.classList.remove('active')); document.querySelectorAll('.subtab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById('subtab-btn-plantillas').classList.add('active'); renderPlantillasTab(); return;
+        }
         if (subTabName === 'maestros-usuarios' && USE_SUPABASE && currentUser && currentUser.perfil === 'ADMIN') cargarUsuariosAdmin().then(renderUsuariosTab);
         document.querySelectorAll('.subtab-btn').forEach(btn => btn.classList.remove('active'));
         document.querySelectorAll('.subtab-content').forEach(content => content.classList.remove('active'));
@@ -4527,30 +4532,6 @@
     }
 
     // Correo 2: lanzar la toma de datos al tecnico (trato cercano; la toma se hace en la aplicacion)
-    async function construirMailTomaDatos(obra, tecnico) {
-        const equipo = obra.numero_equipo || obra.equipo || '', oca = obra.origen === 'OCA';
-        const asunto = `TOMA DE DATOS · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'}`;
-        const limite = lineaFechaLimiteToma(obra);
-        const docs = await lineasEnlacesDrive(obra, [['toma_datos', 'Toma de datos / ficha técnica'], ['inspeccion_periodica', 'Inspección periódica']]);
-        const queRellenar = oca ? 'los defectos de la inspección, el artículo vendido para cada uno y los materiales que hacen falta' : 'los artículos vendidos y sus materiales';
-        const cuerpo = [
-            `Buenos días ${tecnico.nombre},`, '',
-            'Adjuntamos la toma de datos de esta obra.', '',
-            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
-            `Dirección: ${obra.direccion}`,
-            `Origen: ${oca ? 'OCA (2ª inspección)' : 'Venta'}`,
-            ...(limite ? [limite] : []),
-            '', 'CÓMO HACERLO',
-            `1. Entra en la aplicación: ${window.location.origin + window.location.pathname}`,
-            '2. En la pestaña "Toma Datos", pulsa la OT.',
-            `3. Verás los defectos y artículos vendidos de la OT y debes rellenar el campo de materiales necesarios para realizar la OT: ${queRellenar}.`,
-            '   Si hace falta, añade fotos de los materiales.',
-            '4. Cuando termines, marca "Toma de datos realizada".',
-            ...(docs.length ? ['', 'PARA CONSULTAR (Drive)', ...docs] : []),
-            '', 'Gracias,', 'RMC Field Service'
-        ].join('\n');
-        return { asunto, cuerpo };
-    }
     async function lanzarTomaDatos(id_ot) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -4580,7 +4561,7 @@
         }
         const emailDestino = tecnico.email;
         
-        const { asunto, cuerpo } = await construirMailTomaDatos(obra, tecnico);
+        const { asunto, html, texto } = await construirMailTomaDatos(obra, tecnico);
         
         // Guardar en BD
         obra.toma_datos_lanzada = true;
@@ -4596,7 +4577,7 @@
         renderKanban();
         
         // Mailto
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        descargarEml(emailDestino, asunto, html, texto);
     }
 
     // Mejora: estado de ordenacion de la tabla "Toma Datos" (pestana Tomas Pendientes).
@@ -4623,22 +4604,6 @@
         return `Fecha límite: ${fechaES(f)} (${d < 0 ? 'vencida hace ' + (-d) + ' días' : d + ' días'})`;
     }
     // Correo 3: recordatorio de toma de datos pendiente
-    function construirMailReclamoToma(obra, tecnico) {
-        const equipo = obra.numero_equipo || obra.equipo || '';
-        const asunto = `RECORDATORIO · TOMA DE DATOS PENDIENTE · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'}`;
-        const limite = lineaFechaLimiteToma(obra);
-        const cuerpo = [
-            `Buenos días ${tecnico.nombre},`, '',
-            `Te recordamos que sigue pendiente la toma de datos que te pedimos el ${obra.toma_datos_fecha_solicitud || '(fecha no registrada)'}.`, '',
-            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
-            `Dirección: ${obra.direccion}`,
-            ...(limite ? [limite] : []), '',
-            `Entra en la aplicación (${window.location.origin + window.location.pathname}), abre la OT en "Toma Datos", completa los materiales necesarios y marca "Toma de datos realizada".`, '',
-            'Si ya la has hecho, revisa que esté marcada como realizada. Si hay algún problema, avísanos.', '',
-            'Gracias,', 'RMC Field Service'
-        ].join('\n');
-        return { asunto, cuerpo };
-    }
     function reclamarTomaDatos(id_ot) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -4647,9 +4612,9 @@
         const tecnico = maestros.tecnicos.find(t => t.nombre === obra.toma_datos_destinatario);
         if (!tecnico) return alert("No se encuentra el tecnico original para reclamar.");
 
-        const { asunto, cuerpo } = construirMailReclamoToma(obra, tecnico);
+        const { asunto, html, texto } = construirMailReclamoToma(obra, tecnico);
 
-        window.location.href = `mailto:${tecnico.email}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        descargarEml(tecnico.email, asunto, html, texto);
     }
 
     function renderTomasPendientes() {
@@ -5619,27 +5584,6 @@
     }
 
     // Correo 5: reclamacion de un pedido pendiente (trato formal)
-    function construirMailReclamoPedido(obra, ped, nombreProv) {
-        normalizarLineasToma(obra);
-        const equipo = obra.numero_equipo || obra.equipo || '', fechaPed = ped.lanzado_fecha || ped.fecha_pedido || '';
-        const asunto = `RECLAMACIÓN · PEDIDO PENDIENTE · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'} · ${nombreProv}${fechaPed ? ' · ' + fechaPed : ''}`;
-        const porId = {};
-        (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { porId[m.id] = m; }));
-        const linea = a => { const m = a.material_id && porId[a.material_id]; return `- ${m ? m.cantidad + ' x ' + m.nombre : a.nombre}`; };
-        const pend = (ped.articulos || []).filter(a => a.estado === 'PENDIENTE').map(linea);
-        const rec = (ped.articulos || []).filter(a => a.estado !== 'PENDIENTE').map(linea);
-        const cuerpo = [
-            'Buenos días,', '',
-            `Les escribimos para consultar el estado del pedido realizado${fechaPed ? ' el ' + fechaPed : ''}, correspondiente a la siguiente obra:`, '',
-            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
-            `Dirección: ${obra.direccion}`, '',
-            'PENDIENTE DE RECIBIR', ...(pend.length ? pend : ['- (No figuran artículos pendientes)']), '',
-            'YA RECIBIDO', ...(rec.length ? rec : ['- (Ninguno recibido hasta la fecha)']), '',
-            'Les agradeceremos que agilicen la entrega de lo pendiente y nos confirmen la fecha prevista.', '',
-            'Un saludo,', 'RMC Field Service'
-        ].join('\n');
-        return { asunto, cuerpo };
-    }
     function reclamarPedido(id_ot, id_pedido) {
         const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
         const ped = obra.pedidos.find(p => p.id_pedido === id_pedido); if (!ped) return;
@@ -5647,32 +5591,11 @@
         const nombreProv = provObj ? provObj.nombre : (ped.email_proveedor || '');
         const emailDestino = provObj ? (provObj.email || '') : (String(ped.email_proveedor || '').includes('@') ? ped.email_proveedor : '');
         if (!emailDestino) { alert(`El proveedor "${nombreProv}" no tiene correo informado. Anadalo en Datos Maestros > Gestion de Proveedores.`); return; }
-        const { asunto, cuerpo } = construirMailReclamoPedido(obra, ped, nombreProv);
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        const { asunto, html, texto } = construirMailReclamoPedido(obra, ped, nombreProv);
+        descargarEml(emailDestino, asunto, html, texto);
     }
 
     // Correo 4: pedido al proveedor (trato formal)
-    function construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo) {
-        normalizarLineasToma(obra);
-        const equipo = obra.numero_equipo || obra.equipo || '';
-        const asunto = `PEDIDO · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'} · ${nombreProv} · ${fechaCorreo}`;
-        const porId = {};
-        (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { porId[m.id] = m; }));
-        const materiales = (ped.articulos || []).map(a => { const m = a.material_id && porId[a.material_id]; return `- ${m ? m.cantidad + ' x ' + m.nombre : a.nombre}`; });
-        const fotos = [];
-        (ped.articulos || []).forEach(a => { const m = a.material_id && porId[a.material_id]; if (m) (m.fotos || []).forEach((f, i) => { if (f.publico) fotos.push(`- ${m.nombre} - foto ${i + 1}: https://drive.google.com/file/d/${f.file_id}/view`); }); });
-        const cuerpo = [
-            'Buenos días,', '',
-            'Necesitamos realizar un pedido para la siguiente obra:', '',
-            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
-            `Dirección: ${obra.direccion}`, '',
-            'MATERIALES', ...(materiales.length ? materiales : ['(Sin materiales especificados)']),
-            ...(fotos.length ? ['', 'FOTOS DE LOS MATERIALES (Drive)', ...fotos] : []),
-            '', 'Les agradeceremos que nos confirmen la recepción del pedido y el plazo de entrega.', '',
-            'Un saludo,', 'RMC Field Service'
-        ].join('\n');
-        return { asunto, cuerpo };
-    }
     function enviarPedidoAProveedor(id_ot, id_pedido) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -5702,7 +5625,7 @@
         const minuto = String(hoy.getMinutes()).padStart(2,'0');
         const fechaCorreo = `${anio}-${mes}-${dia} ${hora}:${minuto}`;
 
-        const { asunto, cuerpo } = construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo);
+        const { asunto, html, texto } = construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo);
 
         // Marca de pedido lanzado: se registra la primera vez; si se reenvia se conserva la fecha y hora iniciales.
         if(!ped.lanzado_fecha) {
@@ -5713,7 +5636,7 @@
             guardarDatosEnLocalStorage();
             refrescarTrasCambioFicha(obra);
         }
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        descargarEml(emailDestino, asunto, html, texto);
     }
 
     function lanzarPedidoMateriales(id_ot, id_pedido, emailDestino) {
@@ -7510,7 +7433,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.36.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.37.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -8190,6 +8113,7 @@
     function puedeEliminarFichas() { return !!currentUser && (currentUser.perfil === 'ADMIN' || (currentUser.permisos && currentUser.permisos.eliminar_fichas === true)); }
     function actualizarMenuDatos() {
         document.body.classList.toggle('sin-eliminar', !puedeEliminarFichas());
+        const bp = document.getElementById('subtab-btn-plantillas'); if (bp) bp.style.display = (currentUser && currentUser.perfil === 'ADMIN') ? '' : 'none';
         const m = document.getElementById('datos-menu');
         if (m) m.style.display = esAdminDatos() ? '' : 'none';
     }
@@ -8712,6 +8636,152 @@
         const out = [];
         (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { if (ids.has(m.id)) (m.fotos || []).forEach((f, i) => { if (f.publico) out.push(`- ${m.cantidad} x ${m.nombre} (foto ${i + 1}): https://drive.google.com/file/d/${f.file_id}/view`); }); }));
         return out.length ? '\n\n--- FOTOS DE LOS MATERIALES (Google Drive) ---\n' + out.join('\n') : '';
+    }
+
+    // =====================================================================
+    // v3.37 - PLANTILLAS DE CORREO con formato (editor en Datos Maestros) y entrega como borrador .eml (Outlook)
+    // Las plantillas se guardan en maestros.plantillas = { id: { asunto, html } } (viajan en la copia JSON).
+    // =====================================================================
+    const CAMPOS_COMUNES = { OT: 'Número de OT', EQUIPO: 'Número de equipo', DIRECCION: 'Dirección', ENLACE_APP: 'Enlace a la aplicación' };
+    const PLANTILLAS_DEF = {
+        pedido_proveedor: { nombre: '4 · Pedido al proveedor', campos: { PROVEEDOR: 'Proveedor', FECHA_PEDIDO: 'Fecha y hora del pedido', BLOQUE_MATERIALES: 'Lista de materiales', BLOQUE_FOTOS: 'Enlaces de fotos (solo si hay)' },
+            asunto: 'PEDIDO · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}} · {{PROVEEDOR}} · {{FECHA_PEDIDO}}',
+            texto: 'Buenos días,\n\nNecesitamos realizar un pedido para la siguiente obra:\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n\nMATERIALES\n{{BLOQUE_MATERIALES}}\n\n{{BLOQUE_FOTOS}}\n\nLes agradeceremos que nos confirmen la recepción del pedido y el plazo de entrega.\n\nUn saludo,\nRMC Field Service' },
+        reclamo_pedido: { nombre: '5 · Reclamar pedido al proveedor', campos: { PROVEEDOR: 'Proveedor', FECHA_PEDIDO: 'Fecha y hora del pedido', BLOQUE_PENDIENTE: 'Artículos pendientes', BLOQUE_RECIBIDO: 'Artículos recibidos' },
+            asunto: 'RECLAMACIÓN · PEDIDO PENDIENTE · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}} · {{PROVEEDOR}} · {{FECHA_PEDIDO}}',
+            texto: 'Buenos días,\n\nLes escribimos para consultar el estado del pedido realizado el {{FECHA_PEDIDO}}, correspondiente a la siguiente obra:\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n\nPENDIENTE DE RECIBIR\n{{BLOQUE_PENDIENTE}}\n\nYA RECIBIDO\n{{BLOQUE_RECIBIDO}}\n\nLes agradeceremos que agilicen la entrega de lo pendiente y nos confirmen la fecha prevista.\n\nUn saludo,\nRMC Field Service' },
+        toma_datos: { nombre: '2 · Lanzar toma de datos (técnico)', campos: { NOMBRE: 'Nombre del técnico', ORIGEN: 'Origen (OCA / Venta)', FECHA_LIMITE: 'Línea de fecha límite', QUE_RELLENAR: 'Qué debe rellenar (según origen)', BLOQUE_DOCUMENTOS: 'Documentos de Drive (solo si hay)' },
+            asunto: 'TOMA DE DATOS · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
+            texto: 'Buenos días {{NOMBRE}},\n\nAdjuntamos la toma de datos de esta obra.\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\nOrigen: {{ORIGEN}}\n{{FECHA_LIMITE}}\n\nCÓMO HACERLO\n1. Entra en la aplicación: {{ENLACE_APP}}\n2. En la pestaña "Toma Datos", pulsa la OT.\n3. Verás los defectos y artículos vendidos de la OT y debes rellenar el campo de materiales necesarios para realizar la OT: {{QUE_RELLENAR}}.\n   Si hace falta, añade fotos de los materiales.\n4. Cuando termines, marca "Toma de datos realizada".\n\n{{BLOQUE_DOCUMENTOS}}\n\nGracias,\nRMC Field Service' },
+        recordatorio_toma: { nombre: '3 · Recordatorio de toma de datos', campos: { NOMBRE: 'Nombre del técnico', FECHA_SOLICITUD: 'Fecha de solicitud', FECHA_LIMITE: 'Línea de fecha límite' },
+            asunto: 'RECORDATORIO · TOMA DE DATOS PENDIENTE · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
+            texto: 'Buenos días {{NOMBRE}},\n\nTe recordamos que sigue pendiente la toma de datos que te pedimos el {{FECHA_SOLICITUD}}.\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n{{FECHA_LIMITE}}\n\nEntra en la aplicación ({{ENLACE_APP}}), abre la OT en "Toma Datos", completa los materiales necesarios y marca "Toma de datos realizada".\n\nSi ya la has hecho, revisa que esté marcada como realizada. Si hay algún problema, avísanos.\n\nGracias,\nRMC Field Service' }
+    };
+    const FUENTES_CORREO = ['Calibri', 'Arial', 'Verdana', 'Times New Roman', 'Georgia', 'Courier New'];
+    // texto plano con {{CAMPOS}} -> HTML (las lineas en mayusculas pasan a negrita)
+    function textoAHtml(t) {
+        return t.split('\n').map(l => { const e = escH(l); if (!l.trim()) return '<div><br></div>'; return /^[A-ZÁÉÍÓÚÑ0-9 ()·\/→:\-]{4,}$/.test(l) ? `<div><b>${e}</b></div>` : `<div>${e}</div>`; }).join('');
+    }
+    function plantillaActiva(id) {
+        const d = PLANTILLAS_DEF[id], g = (maestros.plantillas || {})[id];
+        return g ? g : { asunto: d.asunto, html: textoAHtml(d.texto) };
+    }
+    // Limpieza del HTML (lista blanca): evita scripts, eventos y estilos peligrosos
+    function limpiarHtml(html) {
+        const OK = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'SPAN', 'DIV', 'P', 'BR', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'FONT']);
+        const ESTILOS = /^(color|font-family|font-size|font-weight|font-style|text-decoration|text-align|background-color)$/;
+        const doc = new DOMParser().parseFromString('<body>' + html + '</body>', 'text/html');
+        (function lim(n) {
+            [...n.childNodes].forEach(c => {
+                if (c.nodeType === 3) return;
+                if (c.nodeType !== 1 || !OK.has(c.tagName)) { if (c.nodeType === 1 && /^(SCRIPT|STYLE|IFRAME|OBJECT)$/.test(c.tagName)) c.remove(); else { lim(c); c.replaceWith(...c.childNodes); } return; }
+                [...c.attributes].forEach(a => { if (a.name !== 'style' && !(c.tagName === 'FONT' && /^(color|face|size)$/.test(a.name))) c.removeAttribute(a.name); });
+                if (c.getAttribute('style')) c.setAttribute('style', c.getAttribute('style').split(';').map(x => x.trim()).filter(x => ESTILOS.test(x.split(':')[0].trim()) && !/url\(|expression|javascript/i.test(x)).join('; '));
+                lim(c);
+            });
+        })(doc.body);
+        return doc.body.innerHTML;
+    }
+    function htmlATexto(html) {
+        const d = document.createElement('div'); d.innerHTML = html.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p|li|h\d)>/gi, '\n');
+        return (d.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+    }
+    // Sustituye {{CAMPOS}}; las listas (arrays) ocupan varias lineas y las vacias desaparecen
+    function renderPlantilla(id, ctx) {
+        const t = plantillaActiva(id);
+        const val = (k, h) => { const v = ctx[k]; if (Array.isArray(v)) return h ? v.map(escH).join('<br>') : v.join('\n'); return h ? escH(v == null ? '' : v) : String(v == null ? '' : v); };
+        const asunto = t.asunto.replace(/\{\{(\w+)\}\}/g, (_, k) => val(k, false)).replace(/\s*\n\s*/g, ' ');
+        const html = limpiarHtml(t.html).replace(/\{\{(\w+)\}\}/g, (_, k) => val(k, true));
+        const texto = htmlATexto(html);
+        return { asunto, html, texto, cuerpo: texto };
+    }
+    // Borrador .eml: Outlook lo abre como mensaje nuevo con destinatario, asunto y cuerpo con formato
+    function descargarEml(para, asunto, html, texto) {
+        const b64 = s => btoa(unescape(encodeURIComponent(s)));
+        const lineas = s => b64(s).replace(/(.{76})/g, '$1\r\n');
+        const asuntoEnc = (asunto.match(/[\s\S]{1,30}/g) || ['']).map(x => '=?UTF-8?B?' + b64(x) + '?=').join('\r\n ');
+        const lim = '=_rmc_' + Date.now();
+        const eml = ['X-Unsent: 1', 'To: ' + para, 'Subject: ' + asuntoEnc, 'MIME-Version: 1.0', `Content-Type: multipart/alternative; boundary="${lim}"`, '',
+            `--${lim}`, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', lineas(texto),
+            `--${lim}`, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
+            lineas('<html><body style="font-family:Calibri,Arial,sans-serif;font-size:11pt;">' + html + '</body></html>'), `--${lim}--`, ''].join('\r\n');
+        const url = URL.createObjectURL(new Blob([eml], { type: 'message/rfc822' }));
+        const a = document.createElement('a'); a.href = url; a.download = 'RMC_correo_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '.eml';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+        avisoSync('Borrador descargado: ábralo con Outlook para revisarlo y enviarlo.');
+    }
+    const comunes = (obra, extra) => Object.assign({ OT: obra.id_ot, EQUIPO: obra.numero_equipo || obra.equipo || 'Sin número', DIRECCION: obra.direccion, ENLACE_APP: window.location.origin + window.location.pathname }, extra);
+    // ---- Constructores (usan las plantillas) ----
+    function construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo) {
+        normalizarLineasToma(obra);
+        const porId = {}; (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { porId[m.id] = m; }));
+        const mats = (ped.articulos || []).map(a => { const m = a.material_id && porId[a.material_id]; return `- ${m ? m.cantidad + ' x ' + m.nombre : a.nombre}`; });
+        const fotos = [];
+        (ped.articulos || []).forEach(a => { const m = a.material_id && porId[a.material_id]; if (m) (m.fotos || []).forEach((f, i) => { if (f.publico) fotos.push(`- ${m.nombre} - foto ${i + 1}: https://drive.google.com/file/d/${f.file_id}/view`); }); });
+        return renderPlantilla('pedido_proveedor', comunes(obra, { PROVEEDOR: nombreProv, FECHA_PEDIDO: fechaCorreo, BLOQUE_MATERIALES: mats.length ? mats : ['(Sin materiales especificados)'], BLOQUE_FOTOS: fotos.length ? ['FOTOS DE LOS MATERIALES (Drive)', ...fotos] : [] }));
+    }
+    function construirMailReclamoPedido(obra, ped, nombreProv) {
+        normalizarLineasToma(obra);
+        const porId = {}; (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { porId[m.id] = m; }));
+        const linea = a => { const m = a.material_id && porId[a.material_id]; return `- ${m ? m.cantidad + ' x ' + m.nombre : a.nombre}`; };
+        const pend = (ped.articulos || []).filter(a => a.estado === 'PENDIENTE').map(linea), rec = (ped.articulos || []).filter(a => a.estado !== 'PENDIENTE').map(linea);
+        return renderPlantilla('reclamo_pedido', comunes(obra, { PROVEEDOR: nombreProv, FECHA_PEDIDO: ped.lanzado_fecha || ped.fecha_pedido || '', BLOQUE_PENDIENTE: pend.length ? pend : ['- (No figuran artículos pendientes)'], BLOQUE_RECIBIDO: rec.length ? rec : ['- (Ninguno recibido hasta la fecha)'] }));
+    }
+    async function construirMailTomaDatos(obra, tecnico) {
+        const oca = obra.origen === 'OCA';
+        const docs = await lineasEnlacesDrive(obra, [['toma_datos', 'Toma de datos / ficha técnica'], ['inspeccion_periodica', 'Inspección periódica']]);
+        return renderPlantilla('toma_datos', comunes(obra, { NOMBRE: tecnico.nombre, ORIGEN: oca ? 'OCA (2ª inspección)' : 'Venta', FECHA_LIMITE: lineaFechaLimiteToma(obra),
+            QUE_RELLENAR: oca ? 'los defectos de la inspección, el artículo vendido para cada uno y los materiales que hacen falta' : 'los artículos vendidos y sus materiales', BLOQUE_DOCUMENTOS: docs.length ? ['PARA CONSULTAR (Drive)', ...docs] : [] }));
+    }
+    function construirMailReclamoToma(obra, tecnico) {
+        return renderPlantilla('recordatorio_toma', comunes(obra, { NOMBRE: tecnico.nombre, FECHA_SOLICITUD: obra.toma_datos_fecha_solicitud || '(fecha no registrada)', FECHA_LIMITE: lineaFechaLimiteToma(obra) }));
+    }
+    // ---- Editor (Datos Maestros > Plantillas de correo, solo ADMIN) ----
+    let _plantillaSel = 'pedido_proveedor', _destinoCampo = null, _rangoEd = null;
+    function renderPlantillasTab() {
+        let c = document.getElementById('subtab-maestros-plantillas');
+        if (!c) { c = document.createElement('div'); c.id = 'subtab-maestros-plantillas'; c.className = 'subtab-content'; document.getElementById('subtab-maestros-ingenieria').insertAdjacentElement('afterend', c); }
+        c.classList.add('active');
+        if (!currentUser || currentUser.perfil !== 'ADMIN') { c.innerHTML = '<p>Solo el administrador puede editar las plantillas.</p>'; return; }
+        const d = PLANTILLAS_DEF[_plantillaSel], t = plantillaActiva(_plantillaSel), campos = Object.assign({}, CAMPOS_COMUNES, d.campos);
+        const b = (cmd, txt, arg) => `<button type="button" onmousedown="event.preventDefault()" onclick="execPlantilla('${cmd}'${arg ? ",'" + arg + "'" : ''})" style="padding:3px 9px;">${txt}</button>`;
+        c.innerHTML = `<div class="panel-box"><h3>Plantillas de correo</h3>
+            <p style="font-size:0.8rem;color:var(--text-muted);">Se entregan como borrador .eml para Outlook. Inserte campos con el desplegable; las listas y bloques los genera la aplicación. Los correos sin plantilla (1, 6-11) siguen enviándose como texto.</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
+              <select onchange="_plantillaSel=this.value;renderPlantillasTab()">${Object.keys(PLANTILLAS_DEF).map(k => `<option value="${k}"${k === _plantillaSel ? ' selected' : ''}>${escH(PLANTILLAS_DEF[k].nombre)}</option>`).join('')}</select>
+              <select onchange="insertarCampoPlantilla(this.value);this.value=''"><option value="">+ Insertar campo...</option>${Object.keys(campos).map(k => `<option value="{{${k}}}">${escH(campos[k])} — {{${k}}}</option>`).join('')}</select></div>
+            <label style="font-size:0.75rem;font-weight:bold;">Asunto</label>
+            <input type="text" id="plt-asunto" value="${escH(t.asunto)}" style="width:100%;margin-bottom:8px;" onfocus="_destinoCampo='asunto'">
+            <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px;align-items:center;">
+              ${b('bold', '<b>N</b>')}${b('italic', '<i>K</i>')}${b('underline', '<u>S</u>')}
+              <input type="color" value="#c00000" title="Color de texto" onchange="execPlantilla('foreColor',this.value)">
+              <select onchange="execPlantilla('fontName',this.value)"><option value="">Tipografía</option>${FUENTES_CORREO.map(f => `<option>${f}</option>`).join('')}</select>
+              <select onchange="execPlantilla('fontSize',this.value)"><option value="">Tamaño</option><option value="2">Pequeño</option><option value="3">Normal</option><option value="5">Grande</option><option value="6">Muy grande</option></select>
+              ${b('insertUnorderedList', '• Lista')}</div>
+            <div id="plt-editor" contenteditable="true" onfocus="_destinoCampo='editor'" onblur="guardarRangoEd()" style="min-height:260px;border:1px solid var(--line2);border-radius:6px;padding:10px;background:#fff;color:#000;font-family:Calibri,Arial,sans-serif;font-size:11pt;">${limpiarHtml(t.html)}</div>
+            <div style="display:flex;gap:8px;margin-top:8px;"><button class="action-btn" onclick="guardarPlantilla()">Guardar plantilla</button><button onclick="previsualizarPlantilla()">Vista previa</button><button class="danger-btn" onclick="restaurarPlantilla()">Restaurar original</button></div>
+            <div id="plt-preview" style="margin-top:10px;"></div></div>`;
+    }
+    function guardarRangoEd() { const s = getSelection(); if (s.rangeCount) _rangoEd = s.getRangeAt(0).cloneRange(); }
+    function execPlantilla(cmd, arg) { const ed = document.getElementById('plt-editor'); ed.focus(); if (_rangoEd) { const s = getSelection(); s.removeAllRanges(); s.addRange(_rangoEd); } document.execCommand('styleWithCSS', false, true); document.execCommand(cmd, false, arg || null); guardarRangoEd(); }
+    function insertarCampoPlantilla(tok) {
+        if (!tok) return;
+        if (_destinoCampo === 'asunto') { const i = document.getElementById('plt-asunto'); i.setRangeText(tok, i.selectionStart, i.selectionEnd, 'end'); i.focus(); }
+        else { const ed = document.getElementById('plt-editor'); ed.focus(); if (_rangoEd) { const s = getSelection(); s.removeAllRanges(); s.addRange(_rangoEd); } document.execCommand('insertText', false, tok); guardarRangoEd(); }
+    }
+    function guardarPlantilla() {
+        if (!currentUser || currentUser.perfil !== 'ADMIN') { alert('Solo el administrador puede editar las plantillas.'); return; }
+        (maestros.plantillas = maestros.plantillas || {})[_plantillaSel] = { asunto: document.getElementById('plt-asunto').value.trim(), html: limpiarHtml(document.getElementById('plt-editor').innerHTML) };
+        guardarDatosEnLocalStorage(); alert('Plantilla guardada.');
+    }
+    function restaurarPlantilla() { if (!confirm('¿Restaurar la plantilla original?')) return; if (maestros.plantillas) delete maestros.plantillas[_plantillaSel]; guardarDatosEnLocalStorage(); renderPlantillasTab(); }
+    function previsualizarPlantilla() {
+        const d = PLANTILLAS_DEF[_plantillaSel], ej = Object.assign(comunes({ id_ot: '123456789', numero_equipo: 'EQ-77', direccion: 'Calle Mayor 1, Barcelona' }, {}), { PROVEEDOR: 'Elevadores S.A.', FECHA_PEDIDO: '2026-12-10 09:15', NOMBRE: 'Antonio', ORIGEN: 'OCA (2ª inspección)', FECHA_LIMITE: 'Fecha límite: 20/01/2027 (35 días)', FECHA_SOLICITUD: '7/12/2026', QUE_RELLENAR: 'los artículos vendidos y sus materiales', BLOQUE_MATERIALES: ['- 3 x Plafón LED', '- 10 x Cable'], BLOQUE_FOTOS: ['FOTOS DE LOS MATERIALES (Drive)', '- Plafón LED - foto 1: https://drive.google.com/...'], BLOQUE_PENDIENTE: ['- 3 x Plafón LED'], BLOQUE_RECIBIDO: ['- 10 x Cable'], BLOQUE_DOCUMENTOS: ['PARA CONSULTAR (Drive)', '- Ficha técnica: https://drive.google.com/...'] });
+        const t = { asunto: document.getElementById('plt-asunto').value, html: limpiarHtml(document.getElementById('plt-editor').innerHTML) };
+        const guardada = (maestros.plantillas || {})[_plantillaSel]; (maestros.plantillas = maestros.plantillas || {})[_plantillaSel] = t;
+        const r = renderPlantilla(_plantillaSel, ej);
+        if (guardada) maestros.plantillas[_plantillaSel] = guardada; else delete maestros.plantillas[_plantillaSel];
+        document.getElementById('plt-preview').innerHTML = `<div style="border:1px solid var(--line2);border-radius:6px;padding:10px;background:#fff;color:#000;font-family:Calibri,Arial,sans-serif;font-size:11pt;"><div style="font-size:0.8rem;color:#555;margin-bottom:6px;"><b>Asunto:</b> ${escH(r.asunto)}</div>${r.html}</div>`;
     }
 
     window.onload = function() {
