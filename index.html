@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.28.0</title>
+    <title>RMC Field Service - v3.36.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.28.0</span>
+        <span class="version-badge">Version del Software: v3.36.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -2919,15 +2919,70 @@
         return res;
     }
 
-    function abrirMailIngenieria(obra) {
+    function fechaES(f) { const m = String(f || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(f || ''); }
+    // Lineas "- Etiqueta: enlace" de documentos de Drive (se comparten por enlace si aun no lo estaban)
+    async function lineasEnlacesDrive(obra, pares) {
+        const docs = obra.documentos || {}, out = [];
+        for (const [k, et] of pares) {
+            const d = docs[k]; if (!d || !d.file_id) continue;
+            let ok = !!d.publico;
+            if (!ok && USE_SUPABASE) { try { const r = await driveFetch({ action: 'share', id_ot: obra.id_ot, file_id: d.file_id }, true); ok = r.ok; } catch (e) {} }
+            out.push(ok ? `- ${et}: https://drive.google.com/file/d/${d.file_id}/view` : `- ${et}: ${d.nombre} (enlace no disponible)`);
+        }
+        return out;
+    }
+    // CORREO 1 - Entrega de la toma de datos a Ingenieria
+    // Enlaces de las fotos de todos los materiales de la toma de datos (solo las compartidas por enlace)
+    function lineasFotosMateriales(obra) {
+        const out = []; let sinEnlace = 0;
+        (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => (m.fotos || []).forEach((f, i) => {
+            if (f.publico) out.push(`- ${m.cantidad} x ${m.nombre} (${l.texto}) - foto ${i + 1}: https://drive.google.com/file/d/${f.file_id}/view`);
+            else sinEnlace++;
+        })));
+        if (sinEnlace) out.push(`(${sinEnlace} foto(s) sin enlace disponible; consúltelas en la aplicación)`);
+        return out;
+    }
+    async function construirMailIngenieria(obra) {
+        normalizarLineasToma(obra);
+        const oca = obra.origen === 'OCA', equipo = obra.numero_equipo || obra.equipo || '';
+        const asunto = `INGENIERÍA · Entrega Toma de datos · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'}`;
+        const mats = arr => (arr || []).map(m => `${m.cantidad} x ${m.nombre}`).join('; ');
+        const lineas = (obra.lineas_toma || []).map(l => {
+            if (!oca) return `- ${l.texto}: ${mats(l.materiales) || '(sin materiales)'}`;
+            const arts = (l.articulos || []).map(a => `    · ${a.nombre}: ${mats(a.materiales) || '(sin materiales)'}`);
+            if (!arts.length && !(l.materiales || []).length) arts.push('    · (sin artículo definido)');
+            if ((l.materiales || []).length) arts.push(`    · (sin artículo): ${mats(l.materiales)}`);
+            return `- ${l.texto}\n${arts.join('\n')}`;
+        });
+        const tareas = (obra.tareas_valoradas || []).map(t => `- ${t.descripcion}`);
+        const docs = await lineasEnlacesDrive(obra, [['toma_datos', 'Toma de datos / ficha técnica'], ['inspeccion_periodica', 'Inspección periódica']]);
+        const fotos = lineasFotosMateriales(obra);
+        const coment = String(obra.comentarios_coordinacion || '').trim();
+        const cuerpo = [
+            'Buenos días,', '',
+            'Adjuntamos toma de datos para proceder al estudio y encargo de todos los materiales de la OT.',
+            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
+            `Dirección: ${obra.direccion}`,
+            `Origen: ${oca ? 'OCA (2ª inspección)' : 'Venta'}`,
+            ...(obra.fecha_segunda_inspeccion ? [`Fecha 2ª inspección: ${fechaES(obra.fecha_segunda_inspeccion)}`] : []),
+            ...(obra.fecha_compromiso ? [`Fecha compromiso: ${fechaES(obra.fecha_compromiso)}`] : []),
+            '', oca ? 'DEFECTO → ARTÍCULO → MATERIALES' : 'ARTÍCULO → MATERIALES',
+            ...(lineas.length ? lineas : ['(Sin líneas de toma de datos)']),
+            '', 'TAREAS VALORADAS', ...(tareas.length ? tareas : ['(Sin tareas valoradas)']),
+            ...(docs.length ? ['', 'DOCUMENTOS (Drive)', ...docs] : []),
+            ...(fotos.length ? ['', 'FOTOS DE LOS MATERIALES (Drive)', ...fotos] : []),
+            ...(coment ? ['', 'COMENTARIOS DE COORDINACIÓN', coment] : []),
+            '', 'Un saludo,', 'RMC Field Service'
+        ].join('\n');
+        return { asunto, cuerpo };
+    }
+    async function abrirMailIngenieria(obra) {
         const emails = (maestros.ingenieria || []).map(m => m.email).filter(Boolean);
         if (!emails.length) {
-            alert(`La OT ${obra.id_ot} ha pasado a INGENIERIA, pero no hay miembros de Ingenieria dados de alta.\n\nAnadalos en Datos Maestros > Miembros de Ingenieria.`);
+            alert(`La OT ${obra.id_ot} ha pasado a INGENIERIA, pero no hay miembros de Ingenieria dados de alta.\\n\\nAnadalos en Datos Maestros > Miembros de Ingenieria.`);
             return;
         }
-        const asunto = `SOLICITUD INGENIERIA: ${obra.id_ot} - ${obra.direccion}${getEquipoSuffix(obra)}`;
-        const tareasStr = (obra.tareas_valoradas || []).map(t => `- ${t.descripcion}`).join('\n') || '(Sin tareas valoradas)';
-        const cuerpo = `Hola,\n\nSe ha completado la toma de datos de la siguiente obra, que requiere estudio de Ingenieria:\n\nOT: ${obra.id_ot}\nDireccion: ${obra.direccion}\nFecha 2da Inspeccion: ${obra.fecha_segunda_inspeccion || 'No planificada'}\nFecha Compromiso: ${obra.fecha_compromiso || 'No establecida'}\n\nTAREAS VALORADAS:\n${tareasStr}\n\n${obra.comentarios_coordinacion ? 'COMENTARIOS DE COORDINACION:\n' + obra.comentarios_coordinacion + '\n\n' : ''}Atentamente,\nRMC Field Service.`;
+        const { asunto, cuerpo } = await construirMailIngenieria(obra);
         setTimeout(() => { window.location.href = `mailto:${emails.join(',')}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`; }, 300);
     }
 
@@ -4253,43 +4308,6 @@
                     <span class="sec-icon">&#128207;</span>Toma de Datos
                     ${obra.toma_datos_realizada ? '<span style="font-size:0.65rem; background:var(--success); color:#fff; padding:1px 5px; border-radius:3px;">REALIZADA</span>' : obra.toma_datos_lanzada ? '<span style="font-size:0.65rem; background:var(--warning); color:#333; padding:1px 5px; border-radius:3px;">PENDIENTE</span>' : '<span style="font-size:0.65rem; background:var(--border); color:var(--muted); padding:1px 5px; border-radius:3px;">NO LANZADA</span>'}
                 </div>
-                <div style="border-bottom:1px dashed var(--border); padding-bottom:8px; margin-top:6px; margin-bottom:8px;">
-                    <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:5px; text-transform:uppercase; letter-spacing:0.4px;">Ficheros Adjuntos Requeridos</div>
-                    <div id="adjuntos-list-${obra.id_ot}" style="margin-bottom:6px;">
-                        ${(obra.adjuntos_requeridos || []).length === 0
-                            ? '<span style="font-size:0.72rem; color:var(--text-muted); font-style:italic;">Sin ficheros adjuntos definidos</span>'
-                            : (obra.adjuntos_requeridos || []).map((a, i) => {
-                                const adj = normalizarAdjunto(a);
-                                const esArchivo = adj.origen === 'archivo';
-                                // Mejora: se distingue visualmente el fichero seleccionado con el
-                                // explorador (icono de documento, tono azul, "fichero seleccionado")
-                                // del nombre introducido manualmente (icono de lapiz, tono ambar,
-                                // recordatorio de que debera adjuntarse a mano en el correo).
-                                const bg = esArchivo ? 'var(--tint-blue)' : 'var(--tint-amber)';
-                                const border = esArchivo ? 'rgba(59,130,246,.45)' : 'rgba(251,191,36,.5)';
-                                const icono = esArchivo ? '&#128196;' : '&#9998;';
-                                const etiqueta = esArchivo
-                                    ? '<span style="font-size:0.62rem; font-weight:bold; color:var(--accent); background:var(--tint-blue); padding:0px 5px; border-radius:3px; white-space:nowrap;">FICHERO SELECCIONADO</span>'
-                                    : '<span style="font-size:0.62rem; font-weight:bold; color:var(--warn); background:#ffe082; padding:0px 5px; border-radius:3px; white-space:nowrap;" title="Este nombre se ha escrito a mano: recuerde adjuntar el fichero manualmente al correo.">ADJUNTAR MANUALMENTE</span>';
-                                return `
-                                <div style="display:flex; align-items:center; gap:6px; margin-bottom:3px; background:${bg}; padding:3px 6px; border-radius:4px; border:1px solid ${border};">
-                                    <span style="font-size:0.75rem; flex:1;">${icono} ${adj.nombre}</span>
-                                    ${etiqueta}
-                                    <button class="danger-btn" style="padding:1px 5px; font-size:0.65rem;" onclick="eliminarAdjuntoRequerido('${obra.id_ot}', ${i})">x</button>
-                                </div>
-                            `;}).join('')
-                        }
-                    </div>
-                    <div style="display:flex; gap:4px; flex-wrap:wrap;">
-                        <input type="file" id="file-picker-${obra.id_ot}" multiple style="display:none;" onchange="agregarAdjuntosDesdeExplorador('${obra.id_ot}', this)">
-                        <button style="padding:3px 10px; font-size:0.72rem; white-space:nowrap; background:var(--primary); color:#fff; border:none; border-radius:var(--radius); cursor:pointer;" onclick="document.getElementById('file-picker-${obra.id_ot}').click()">&#128193; Seleccionar Ficheros</button>
-                        <input type="text" id="add-adjunto-${obra.id_ot}" placeholder="O escribir nombre manualmente..." style="padding:3px; font-size:0.72rem; flex:1; min-width:120px;" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarAdjuntoRequerido('${obra.id_ot}');}">
-                        <button style="padding:3px 7px; font-size:0.7rem; white-space:nowrap;" onclick="agregarAdjuntoRequerido('${obra.id_ot}')">+ Texto</button>
-                    </div>
-                    <div style="font-size:0.65rem; color:var(--text-muted); margin-top:5px; line-height:1.4;">
-                        &#128196; Fichero seleccionado con el explorador &nbsp;|&nbsp; &#9998; Nombre escrito a mano — recuerde adjuntar el fichero manualmente antes de enviar el correo.
-                    </div>
-                </div>
                 ${lineasTomaHtml(obra)}
                 <div style="margin-top:6px;">
                     <div class="acciones-seccion">
@@ -4508,6 +4526,31 @@
         }
     }
 
+    // Correo 2: lanzar la toma de datos al tecnico (trato cercano; la toma se hace en la aplicacion)
+    async function construirMailTomaDatos(obra, tecnico) {
+        const equipo = obra.numero_equipo || obra.equipo || '', oca = obra.origen === 'OCA';
+        const asunto = `TOMA DE DATOS · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'}`;
+        const limite = lineaFechaLimiteToma(obra);
+        const docs = await lineasEnlacesDrive(obra, [['toma_datos', 'Toma de datos / ficha técnica'], ['inspeccion_periodica', 'Inspección periódica']]);
+        const queRellenar = oca ? 'los defectos de la inspección, el artículo vendido para cada uno y los materiales que hacen falta' : 'los artículos vendidos y sus materiales';
+        const cuerpo = [
+            `Buenos días ${tecnico.nombre},`, '',
+            'Adjuntamos la toma de datos de esta obra.', '',
+            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
+            `Dirección: ${obra.direccion}`,
+            `Origen: ${oca ? 'OCA (2ª inspección)' : 'Venta'}`,
+            ...(limite ? [limite] : []),
+            '', 'CÓMO HACERLO',
+            `1. Entra en la aplicación: ${window.location.origin + window.location.pathname}`,
+            '2. En la pestaña "Toma Datos", pulsa la OT.',
+            `3. Verás los defectos y artículos vendidos de la OT y debes rellenar el campo de materiales necesarios para realizar la OT: ${queRellenar}.`,
+            '   Si hace falta, añade fotos de los materiales.',
+            '4. Cuando termines, marca "Toma de datos realizada".',
+            ...(docs.length ? ['', 'PARA CONSULTAR (Drive)', ...docs] : []),
+            '', 'Gracias,', 'RMC Field Service'
+        ].join('\n');
+        return { asunto, cuerpo };
+    }
     async function lanzarTomaDatos(id_ot) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -4537,29 +4580,7 @@
         }
         const emailDestino = tecnico.email;
         
-        const tareasStr = (obra.tareas_valoradas || []).map(t => `- ${t.descripcion}`).join('\n');
-        const asunto = `SOLICITUD TOMA DE DATOS: ${obra.id_ot} - ${obra.direccion}`;
-
-        // Bloque de fechas de la ficha
-        const fechaAltaStr       = obra.fecha_creacion            ? `Fecha de Alta:               ${obra.fecha_creacion}`            : `Fecha de Alta:               No registrada`;
-        const fechaSegundaStr    = obra.fecha_segunda_inspeccion  ? `Fecha 2da Inspección:        ${obra.fecha_segunda_inspeccion}`  : `Fecha 2da Inspección:        No planificada`;
-        const fechaCompromisoStr = obra.fecha_compromiso          ? `Fecha Compromiso:            ${obra.fecha_compromiso}`          : `Fecha Compromiso:            No establecida`;
-        const fechaInicioStr     = obra.fecha_inicio              ? `Fecha Inicio Planificada:    ${obra.fecha_inicio}`              : `Fecha Inicio Planificada:    Sin planificar`;
-        const fechaFinStr        = obra.fecha_fin                 ? `Fecha Fin Planificada:       ${obra.fecha_fin}`                 : `Fecha Fin Planificada:       Sin planificar`;
-        const fechasBloque = `${fechaAltaStr}\n${fechaSegundaStr}\n${fechaCompromisoStr}\n${fechaInicioStr}\n${fechaFinStr}`;
-
-        // Mejora: se listan en el cuerpo del correo los ficheros adjuntos definidos para esta
-        // toma de datos, para que el tecnico sepa desde el primer momento que documentacion
-        // debe adjuntar en su respuesta (mailto no permite adjuntar ficheros automaticamente).
-        const adjuntosLanzamiento = obra.adjuntos_requeridos || [];
-        let adjuntosLanzamientoBloque = '';
-        if (adjuntosLanzamiento.length > 0) {
-            adjuntosLanzamientoBloque = `\n\n--- FICHEROS ADJUNTOS REQUERIDOS ---\nSe solicita que adjunte los siguientes documentos en su respuesta:\n`
-                + adjuntosLanzamiento.map((a, i) => `  ${i+1}. ${normalizarAdjunto(a).nombre}`).join('\n');
-        }
-
-        const enlacesDrive = await enlacesDocumentosTexto(obra, ['toma_datos', 'inspeccion_periodica']);
-        const cuerpo = `Hola ${tecnico.nombre},\n\nSe solicita la toma de datos para la siguiente obra:\n\nOT: ${obra.id_ot}\nDirección: ${obra.direccion}\n\n--- FECHAS DE LA FICHA ---\n${fechasBloque}\n\n--- TAREAS A CONTEMPLAR ---\n${tareasStr || 'Sin tareas valoradas previas'}${adjuntosLanzamientoBloque}\n\nPor favor, confirme una vez realizada.\n\nSaludos.`;
+        const { asunto, cuerpo } = await construirMailTomaDatos(obra, tecnico);
         
         // Guardar en BD
         obra.toma_datos_lanzada = true;
@@ -4575,7 +4596,7 @@
         renderKanban();
         
         // Mailto
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo + enlacesDrive)}`;
+        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
     }
 
     // Mejora: estado de ordenacion de la tabla "Toma Datos" (pestana Tomas Pendientes).
@@ -4593,6 +4614,31 @@
         renderTomasPendientes();
     }
 
+    // "Fecha limite: dd/mm/aaaa (N dias)": la de 2a inspeccion en las OCA y la de compromiso en el resto. Vacio si no hay fecha.
+    function lineaFechaLimiteToma(obra) {
+        const oca = obra.origen === 'OCA';
+        const f = oca ? (obra.fecha_segunda_inspeccion || obra.fecha_compromiso) : (obra.fecha_compromiso || obra.fecha_segunda_inspeccion);
+        if (!f) return '';
+        const d = Math.round((new Date(String(f).slice(0, 10) + 'T00:00:00') - new Date(new Date().toDateString())) / 86400000);
+        return `Fecha límite: ${fechaES(f)} (${d < 0 ? 'vencida hace ' + (-d) + ' días' : d + ' días'})`;
+    }
+    // Correo 3: recordatorio de toma de datos pendiente
+    function construirMailReclamoToma(obra, tecnico) {
+        const equipo = obra.numero_equipo || obra.equipo || '';
+        const asunto = `RECORDATORIO · TOMA DE DATOS PENDIENTE · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'}`;
+        const limite = lineaFechaLimiteToma(obra);
+        const cuerpo = [
+            `Buenos días ${tecnico.nombre},`, '',
+            `Te recordamos que sigue pendiente la toma de datos que te pedimos el ${obra.toma_datos_fecha_solicitud || '(fecha no registrada)'}.`, '',
+            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
+            `Dirección: ${obra.direccion}`,
+            ...(limite ? [limite] : []), '',
+            `Entra en la aplicación (${window.location.origin + window.location.pathname}), abre la OT en "Toma Datos", completa los materiales necesarios y marca "Toma de datos realizada".`, '',
+            'Si ya la has hecho, revisa que esté marcada como realizada. Si hay algún problema, avísanos.', '',
+            'Gracias,', 'RMC Field Service'
+        ].join('\n');
+        return { asunto, cuerpo };
+    }
     function reclamarTomaDatos(id_ot) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -4601,29 +4647,7 @@
         const tecnico = maestros.tecnicos.find(t => t.nombre === obra.toma_datos_destinatario);
         if (!tecnico) return alert("No se encuentra el tecnico original para reclamar.");
 
-        // Bloque de fechas de la ficha
-        const fechaAltaStr       = obra.fecha_creacion            ? `Fecha de Alta:               ${obra.fecha_creacion}`            : `Fecha de Alta:               No registrada`;
-        const fechaSegundaStr    = obra.fecha_segunda_inspeccion  ? `Fecha 2da Inspección:        ${obra.fecha_segunda_inspeccion}`  : `Fecha 2da Inspección:        No planificada`;
-        const fechaCompromisoStr = obra.fecha_compromiso          ? `Fecha Compromiso:            ${obra.fecha_compromiso}`          : `Fecha Compromiso:            No establecida`;
-        const fechaInicioStr     = obra.fecha_inicio              ? `Fecha Inicio Planificada:    ${obra.fecha_inicio}`              : `Fecha Inicio Planificada:    Sin planificar`;
-        const fechaFinStr        = obra.fecha_fin                 ? `Fecha Fin Planificada:       ${obra.fecha_fin}`                 : `Fecha Fin Planificada:       Sin planificar`;
-        const fechasBloque = `${fechaAltaStr}\n${fechaSegundaStr}\n${fechaCompromisoStr}\n${fechaInicioStr}\n${fechaFinStr}`;
-
-        // Bloque de tareas valoradas
-        const tareasStr = (obra.tareas_valoradas || []).length > 0
-            ? (obra.tareas_valoradas || []).map((t, i) => `  ${i+1}. ${t.descripcion}`).join('\n')
-            : '  (Sin tareas valoradas registradas)';
-
-        // Bloque de ficheros adjuntos requeridos
-        const adjuntos = obra.adjuntos_requeridos || [];
-        let adjuntosBloque = '';
-        if (adjuntos.length > 0) {
-            adjuntosBloque = `\n\n--- FICHEROS ADJUNTOS REQUERIDOS ---\nSe solicita que adjunte los siguientes documentos en su respuesta:\n`
-                + adjuntos.map((a, i) => `  ${i+1}. ${normalizarAdjunto(a).nombre}`).join('\n');
-        }
-
-        const asunto = `RECLAMACIÓN PENDIENTE: ${obra.toma_datos_asunto || ('SOLICITUD TOMA DE DATOS: ' + obra.id_ot + ' - ' + obra.direccion)}`;
-        const cuerpo = `Hola ${tecnico.nombre},\n\nLe recordamos que tiene PENDIENTE la toma de datos solicitada el ${obra.toma_datos_fecha_solicitud} para la siguiente obra:\n\nOT: ${obra.id_ot}\nDirección: ${obra.direccion}\n\n--- FECHAS DE LA FICHA ---\n${fechasBloque}\n\n--- TAREAS A REALIZAR ---\n${tareasStr}${adjuntosBloque}\n\nPor favor, proceda a su realización a la mayor brevedad posible y confirme la realización respondiendo a este correo.\n\nSaludos.`;
+        const { asunto, cuerpo } = construirMailReclamoToma(obra, tecnico);
 
         window.location.href = `mailto:${tecnico.email}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
     }
@@ -4835,7 +4859,31 @@
         }
     }
 
-    function notificarInicioObra(id_ot, forzarMailto = false) {
+    // Correos 10 y 11 unificados: notificacion de inicio de obra / cambio de fecha planificada al cliente (trato formal)
+    function construirMailInicioObra(obra, esCambio, cambioIni, cambioFin) {
+        const equipo = obra.numero_equipo || obra.equipo || '';
+        const asunto = (esCambio ? 'CAMBIO DE FECHA · ' : '') + `NOTIFICACIÓN INICIO DE OBRA · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'}`;
+        const tipos = obra.descripcion_trabajo ? obra.descripcion_trabajo.split('|').filter(x => x) : [];
+        const tiposLineas = tipos.length ? tipos.map(n => { const m = tiposReforma.find(t => t.nombre === n); const d = m && m.descripcion ? m.descripcion : ''; return d ? `- ${n}: ${d}` : `- ${n}`; }) : ['No especificado'];
+        // La fecha fin comunicada lleva un dia laborable de margen sobre la planificada internamente
+        const finInformada = sumarDiasLaborables(obra.fecha_fin, 1);
+        const cambio = esCambio ? [
+            'AVISO: CAMBIO DE FECHA PLANIFICADA',
+            ...(cambioIni ? [`Fecha de inicio: informada anteriormente el ${fechaES(obra.notificacion_inicio_fecha_planificada)}, ahora pasa a ${fechaES(obra.fecha_inicio)}.`] : []),
+            ...(cambioFin ? [`Fecha de fin: informada anteriormente el ${fechaES(sumarDiasLaborables(obra.notificacion_fin_fecha_planificada, 1))}, ahora pasa a ${fechaES(finInformada)}.`] : []), ''
+        ] : [];
+        const cuerpo = [
+            'Buenos días,', '', 'Les informamos de la planificación prevista para la siguiente obra:', '',
+            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`, `Dirección: ${obra.direccion}`, '',
+            ...cambio,
+            tipos.length > 1 ? 'TIPOS DE REFORMA' : 'TIPO DE REFORMA', ...tiposLineas, '',
+            `FECHA INICIO: ${fechaES(obra.fecha_inicio)}`, `FECHA FIN PREVISTA: ${fechaES(finInformada)}`, '',
+            'Las fechas indicadas corresponden a una planificación y podrían sufrir modificaciones por causas ajenas a nuestra organización o de fuerza mayor. En caso de producirse cualquier variación, les mantendremos informados con la mayor antelación posible.', '',
+            'Quedamos a su disposición para cualquier duda.', '', 'Un saludo,', 'RMC Field Service'
+        ].join('\n');
+        return { asunto, cuerpo };
+    }
+    function notificarInicioObra(id_ot, forzarMailto = false, cidPlan = null) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
         if(!obra) return;
@@ -4870,40 +4918,7 @@
         const cambioFechaFin = huboNotificacionPrevia && obra.notificacion_fin_fecha_planificada && obra.notificacion_fin_fecha_planificada !== obra.fecha_fin;
         const esCambioDeFecha = cambioFechaInicio || cambioFechaFin;
 
-        const asunto = (esCambioDeFecha ? `[CAMBIO DE FECHA PLANIFICADA] ` : ``) + `NOTIFICACIÓN INICIO DE OBRA: ${obra.id_ot} - ${obra.direccion}`;
-
-        // Mejora: se incluye el/los tipo(s) de reforma de la obra en el cuerpo del correo,
-        // junto con su descripcion (configurada en Configuraciones Maestras > Tipos de
-        // Reforma), para que el cliente/coordinacion sepa exactamente de que trabajos se trata.
-        const tiposReformaObra = obra.descripcion_trabajo ? obra.descripcion_trabajo.split('|').filter(x => x) : [];
-        const etiquetaTipoReforma = tiposReformaObra.length > 1 ? 'TIPOS DE REFORMA' : 'TIPO DE REFORMA';
-        let tipoReformaStr = 'No especificado';
-        if (tiposReformaObra.length > 0) {
-            tipoReformaStr = tiposReformaObra.map(nombreRef => {
-                const refMaestro = tiposReforma.find(tr => tr.nombre === nombreRef);
-                const desc = refMaestro && refMaestro.descripcion ? refMaestro.descripcion : '';
-                return desc ? `- ${nombreRef}: ${desc}` : `- ${nombreRef}`;
-            }).join('\n');
-        }
-
-        // Mejora: se informa la fecha fin con un dia laborable (de lunes a viernes) de
-        // margen adicional sobre la fecha fin planificada internamente, a modo de colchon
-        // de cortesia para el cliente/coordinacion.
-        const fechaFinInformada = sumarDiasLaborables(obra.fecha_fin, 1);
-
-        let bloqueCambioFecha = '';
-        if (esCambioDeFecha) {
-            bloqueCambioFecha = `\n*** AVISO: CAMBIO DE FECHA PLANIFICADA ***\n`;
-            if (cambioFechaInicio) {
-                bloqueCambioFecha += `Fecha de inicio: informada anteriormente el ${obra.notificacion_inicio_fecha_planificada}, ahora pasa a ${obra.fecha_inicio}.\n`;
-            }
-            if (cambioFechaFin) {
-                bloqueCambioFecha += `Fecha de fin: informada anteriormente el ${sumarDiasLaborables(obra.notificacion_fin_fecha_planificada, 1)}, ahora pasa a ${fechaFinInformada}.\n`;
-            }
-            bloqueCambioFecha += `\n`;
-        }
-
-        const cuerpo = `Estimados,\n\nLes informamos de la planificación prevista para la obra en la dirección: ${obra.direccion}.\n${bloqueCambioFecha}\n${etiquetaTipoReforma}:\n${tipoReformaStr}\n\nFECHA INICIO: ${obra.fecha_inicio}\nFECHA FIN PREVISTA: ${fechaFinInformada}\n\nLes informamos de que las fechas indicadas corresponden a una planificación y podrían sufrir modificaciones por causas ajenas a nuestra organización o de fuerza mayor. En caso de producirse cualquier variación, les mantendremos informados con la mayor antelación posible.\n\nQuedamos a su disposición para cualquier duda.\n\nSaludos.`;
+        const { asunto, cuerpo } = construirMailInicioObra(obra, esCambioDeFecha, cambioFechaInicio, cambioFechaFin);
         
         if(forzarMailto) {
             // Mejora: se abre el cliente de correo lo antes posible, dentro del mismo gesto de
@@ -4913,6 +4928,7 @@
 
             if (emailNuevoAGuardar) obra.email_coordinacion = emailNuevoAGuardar;
             obra.notificacion_inicio_realizada = true;
+            if (cidPlan) { const k = (obra.cambios_plan || []).find(x => x.id === cidPlan); if (k) k.notificado = ahoraPlan(); }
             obra.notificacion_inicio_fecha = new Date().toLocaleDateString();
             // Mejora: se guarda tanto la fecha de inicio como la fecha de fin comunicadas,
             // para poder detectar mas adelante si alguna de las dos cambia y hay que
@@ -4930,8 +4946,8 @@
                 if (document.getElementById('tab-notificaciones-inicio') && document.getElementById('tab-notificaciones-inicio').classList.contains('active')) renderNotificacionesInicio();
             }
             // Preguntar si quiere notificar ahora
-            if(confirm("¿Desea enviar la notificacion de inicio a " + emailDestino + "?")) {
-                notificarInicioObra(id_ot, true);
+            if(confirm((esCambioDeFecha ? "¿Desea notificar al cliente el cambio de fecha planificada a " : "¿Desea enviar la notificacion de inicio a ") + emailDestino + "?")) {
+                notificarInicioObra(id_ot, true, cidPlan);
             }
         }
     }
@@ -5602,48 +5618,61 @@
         renderReporteMateriales();
     }
 
+    // Correo 5: reclamacion de un pedido pendiente (trato formal)
+    function construirMailReclamoPedido(obra, ped, nombreProv) {
+        normalizarLineasToma(obra);
+        const equipo = obra.numero_equipo || obra.equipo || '', fechaPed = ped.lanzado_fecha || ped.fecha_pedido || '';
+        const asunto = `RECLAMACIÓN · PEDIDO PENDIENTE · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'} · ${nombreProv}${fechaPed ? ' · ' + fechaPed : ''}`;
+        const porId = {};
+        (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { porId[m.id] = m; }));
+        const linea = a => { const m = a.material_id && porId[a.material_id]; return `- ${m ? m.cantidad + ' x ' + m.nombre : a.nombre}`; };
+        const pend = (ped.articulos || []).filter(a => a.estado === 'PENDIENTE').map(linea);
+        const rec = (ped.articulos || []).filter(a => a.estado !== 'PENDIENTE').map(linea);
+        const cuerpo = [
+            'Buenos días,', '',
+            `Les escribimos para consultar el estado del pedido realizado${fechaPed ? ' el ' + fechaPed : ''}, correspondiente a la siguiente obra:`, '',
+            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
+            `Dirección: ${obra.direccion}`, '',
+            'PENDIENTE DE RECIBIR', ...(pend.length ? pend : ['- (No figuran artículos pendientes)']), '',
+            'YA RECIBIDO', ...(rec.length ? rec : ['- (Ninguno recibido hasta la fecha)']), '',
+            'Les agradeceremos que agilicen la entrega de lo pendiente y nos confirmen la fecha prevista.', '',
+            'Un saludo,', 'RMC Field Service'
+        ].join('\n');
+        return { asunto, cuerpo };
+    }
     function reclamarPedido(id_ot, id_pedido) {
-        const oasMap = mapDatasetToObras();
-        const obra = oasMap[id_ot];
-        if(!obra) return;
-        const ped = obra.pedidos.find(p => p.id_pedido === id_pedido);
-        if(!ped) return;
-
-        let emailProveedor = "compras@rmc.com";
-        const foundP = maestros.proveedores.find(x => x.nombre === ped.email_proveedor);
-        if(foundP && foundP.email) emailProveedor = foundP.email;
-
-        const asunto = `RECLAMACIÓN URGENTE DE MATERIALES PENDIENTES - REF: ${id_pedido} (OT: ${id_ot})${getEquipoSuffix(obra)}`;
-        let cuerpo = `Estimado proveedor,\n\nPor medio de la presente nos ponemos en contacto con ustedes para solicitar de manera urgente el estado de entrega del pedido con localizador interno ${id_pedido}, vinculado a nuestra obra en ${obra.direccion}.\n\nA continuación detallamos los artículos correspondientes:\n\n`;
-
-        let pendientes = [];
-        let recibidos = [];
-
-        ped.articulos.forEach(a => {
-            if(a.estado === 'PENDIENTE') pendientes.push(`[PENDIENTE DE ENTREGA] -> ${a.nombre}`);
-            else recibidos.push(`[RECIBIDO] -> ${a.nombre}`);
-        });
-
-        cuerpo += `ARTÍCULOS PENDIENTES DE RECIBIR:\n`;
-        if(pendientes.length > 0) {
-            cuerpo += pendientes.join('\n') + `\n`;
-        } else {
-            cuerpo += `(No figuran artículos pendientes)\n`;
-        }
-
-        cuerpo += `\nMATERIALES YA RECIBIDOS CORRECTAMENTE:\n`;
-        if(recibidos.length > 0) {
-            cuerpo += recibidos.join('\n') + `\n`;
-        } else {
-            cuerpo += `(Ninguno recibido a la fecha)\n`;
-        }
-
-        cuerpo += `\nPor favor, rogamos agilicen la entrega de los artículos pendientes a la mayor brevedad posible.\n`;
-        cuerpo += `Atentamente,\nRMC Field Service.`;
-
-        window.location.href = `mailto:${emailProveedor}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
+        const ped = obra.pedidos.find(p => p.id_pedido === id_pedido); if (!ped) return;
+        const provObj = (maestros.proveedores || []).find(x => x.nombre === ped.email_proveedor);
+        const nombreProv = provObj ? provObj.nombre : (ped.email_proveedor || '');
+        const emailDestino = provObj ? (provObj.email || '') : (String(ped.email_proveedor || '').includes('@') ? ped.email_proveedor : '');
+        if (!emailDestino) { alert(`El proveedor "${nombreProv}" no tiene correo informado. Anadalo en Datos Maestros > Gestion de Proveedores.`); return; }
+        const { asunto, cuerpo } = construirMailReclamoPedido(obra, ped, nombreProv);
+        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
     }
 
+    // Correo 4: pedido al proveedor (trato formal)
+    function construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo) {
+        normalizarLineasToma(obra);
+        const equipo = obra.numero_equipo || obra.equipo || '';
+        const asunto = `PEDIDO · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'} · ${nombreProv} · ${fechaCorreo}`;
+        const porId = {};
+        (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { porId[m.id] = m; }));
+        const materiales = (ped.articulos || []).map(a => { const m = a.material_id && porId[a.material_id]; return `- ${m ? m.cantidad + ' x ' + m.nombre : a.nombre}`; });
+        const fotos = [];
+        (ped.articulos || []).forEach(a => { const m = a.material_id && porId[a.material_id]; if (m) (m.fotos || []).forEach((f, i) => { if (f.publico) fotos.push(`- ${m.nombre} - foto ${i + 1}: https://drive.google.com/file/d/${f.file_id}/view`); }); });
+        const cuerpo = [
+            'Buenos días,', '',
+            'Necesitamos realizar un pedido para la siguiente obra:', '',
+            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
+            `Dirección: ${obra.direccion}`, '',
+            'MATERIALES', ...(materiales.length ? materiales : ['(Sin materiales especificados)']),
+            ...(fotos.length ? ['', 'FOTOS DE LOS MATERIALES (Drive)', ...fotos] : []),
+            '', 'Les agradeceremos que nos confirmen la recepción del pedido y el plazo de entrega.', '',
+            'Un saludo,', 'RMC Field Service'
+        ].join('\n');
+        return { asunto, cuerpo };
+    }
     function enviarPedidoAProveedor(id_ot, id_pedido) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -5652,9 +5681,16 @@
         const ped = obra.pedidos.find(p => p.id_pedido === id_pedido);
         if(!ped) return;
 
-        const emailProveedor = ped.email_proveedor;
-        if(!emailProveedor) {
+        if(!ped.email_proveedor) {
             alert('Este contenedor no tiene proveedor asignado. Asigne un proveedor antes de enviar el pedido.');
+            return;
+        }
+        // El pedido guarda el NOMBRE del proveedor; el correo se busca en Gestion de Proveedores.
+        const provObj = (maestros.proveedores || []).find(x => x.nombre === ped.email_proveedor);
+        const nombreProv = provObj ? provObj.nombre : ped.email_proveedor;
+        const emailDestino = provObj ? (provObj.email || '') : (String(ped.email_proveedor).includes('@') ? ped.email_proveedor : '');
+        if (!emailDestino) {
+            alert(`El proveedor "${nombreProv}" no tiene correo informado. Anadalo en Datos Maestros > Gestion de Proveedores.`);
             return;
         }
 
@@ -5666,22 +5702,7 @@
         const minuto = String(hoy.getMinutes()).padStart(2,'0');
         const fechaCorreo = `${anio}-${mes}-${dia} ${hora}:${minuto}`;
 
-        const asunto = `PEDIDO para ${emailProveedor}, ${id_ot}, ${fechaCorreo}${getEquipoSuffix(obra)}`;
-
-        const listaMateriales = ped.articulos && ped.articulos.length > 0
-            ? ped.articulos.map(a => `  - ${a.nombre}`).join('\n')
-            : '  (Sin materiales especificados)';
-
-        // Lista de ficheros adjuntos requeridos de la obra (se mencionan en el cuerpo — mailto no puede adjuntar ficheros)
-        const adjuntos = obra.adjuntos_requeridos || [];
-        let adjuntosBloque = '';
-        if(adjuntos.length > 0) {
-            adjuntosBloque = `\n\n--- FICHEROS ADJUNTOS ---\nSe adjuntan los siguientes documentos a este correo:\n`
-                + adjuntos.map((a, i) => `  ${i+1}. ${normalizarAdjunto(a).nombre}`).join('\n')
-                + `\n\n(NOTA: Adjunte manualmente los ficheros indicados antes de enviar.)`;
-        }
-
-        const cuerpo = `Apreciado ${emailProveedor},\n\nNecesitamos realizar un pedido para la OT ${id_ot} - ${obra.direccion} con los siguientes materiales:\n\n${listaMateriales}${adjuntosBloque}\n\nAtentamente,`;
+        const { asunto, cuerpo } = construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo);
 
         // Marca de pedido lanzado: se registra la primera vez; si se reenvia se conserva la fecha y hora iniciales.
         if(!ped.lanzado_fecha) {
@@ -5692,7 +5713,7 @@
             guardarDatosEnLocalStorage();
             refrescarTrasCambioFicha(obra);
         }
-        window.location.href = `mailto:${emailProveedor}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo + enlacesFotosPedido(obra, ped))}`;
+        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
     }
 
     function lanzarPedidoMateriales(id_ot, id_pedido, emailDestino) {
@@ -6770,44 +6791,64 @@
         }).join('') || `<tr><td colspan="7" style="text-align:center; font-style:italic; color:var(--text-muted);">No hay OTs sin finalizar con material entregado.</td></tr>`;
     }
 
+    // Bloques comunes de los correos 6, 7 y 8 (datos de la obra, tareas y documentos de Drive)
+    async function bloquesPedidoOperario(obra, tv) {
+        const equipo = obra.numero_equipo || obra.equipo || '';
+        const tareas = (tv.tareas && tv.tareas.length) ? tv.tareas.map(t => `- ${t.descripcion}`) : ['- (Sin tareas detalladas)'];
+        const info = await lineasEnlacesDrive(obra, [['toma_datos', 'Toma de datos / ficha técnica'], ['inspeccion_periodica', 'Inspección periódica']]);
+        const entrega = await lineasEnlacesDrive(obra, [['acta_garantia', 'Acta de entrega y garantía'], ['pruebas_finales', 'Control pruebas finales'], ['salida_almacen', 'Salida almacén']]);
+        const importe = tv.importe && tv.importe > 0 ? `${parseFloat(tv.importe).toFixed(2)} EUR` : 'A convenir';
+        return {
+            equipo, importe, tareas,
+            datos: [`OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`, `Dirección: ${obra.direccion}`,
+                    `Fecha inicio: ${obra.fecha_inicio ? fechaES(obra.fecha_inicio) : 'Por definir'}`, `Fecha fin: ${obra.fecha_fin ? fechaES(obra.fecha_fin) : 'Por definir'}`],
+            docs: [...(info.length ? ['', 'DOCUMENTOS DE INFORMACIÓN (Drive)', ...info] : []), ...(entrega.length ? ['', 'DOCUMENTOS DE ENTREGA (Drive)', ...entrega] : [])]
+        };
+    }
+    // Correos 6 (variante A: al departamento que gestiona el pedido formal) y 7 (variante B: al propio autonomo). Trato formal.
+    async function construirMailPedidoAutonomo(obra, tv, variante) {
+        const bl = await bloquesPedidoOperario(obra, tv), aut = obra.id_autonomo || 'Autónomo no asignado';
+        const asunto = `PEDIDO AUTÓNOMO · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${bl.equipo || 'Sin número'}` + (variante === 'A' ? ` · ${aut}` : '');
+        const cuerpo = [
+            variante === 'A' ? 'Buenos días,' : `Buenos días ${aut},`, '',
+            variante === 'A' ? `Les solicitamos que gestionen el pedido formal a ${aut} para la siguiente obra:` : 'Les asignamos la siguiente obra:', '',
+            ...bl.datos, '', 'TAREAS VALORADAS', ...bl.tareas, '', `IMPORTE TOTAL DE LOS TRABAJOS: ${bl.importe}`, ...bl.docs, '',
+            ...(variante === 'B' ? ['Les agradeceremos que nos confirmen su disponibilidad.', ''] : []),
+            'Un saludo,', 'RMC Field Service'
+        ].join('\n');
+        return { asunto, cuerpo };
+    }
+    async function enviarPedidoAutonomo(id_ot, tvId, variante) {
+        const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
+        const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId); if (!tv) { alert('Trabajo valorado no encontrado.'); return; }
+        let destino = '';
+        if (variante === 'A') {
+            const sel = document.getElementById('modal-prov-select');
+            if (!sel || !sel.value) { alert('Por favor, seleccione un proveedor.'); return; }
+            destino = sel.value;
+        } else {
+            const aut = (maestros.autonomos || []).find(a => a.nombre === obra.id_autonomo);
+            destino = aut && aut.email ? aut.email : '';
+            if (!destino) { alert('No hay email de autonomo disponible.'); return; }
+        }
+        const { asunto, cuerpo } = await construirMailPedidoAutonomo(obra, tv, variante);
+        const m = document.getElementById('modal-pedido-autonomo'); if (m) m.remove();
+        marcarTVLanzado(id_ot, tvId, 'autonomo');
+        window.location.href = `mailto:${destino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+    }
     function mostrarModalPedidoAutonomo(id_ot, tvId) {
-        const oasMap = mapDatasetToObras();
-        const obra = oasMap[id_ot];
+        const obra = mapDatasetToObras()[id_ot];
         if(!obra) return;
         { const t = tipoOperarioObra(obra); if (t !== 'AUTONOMO') { alert(t === 'TECNICO' ? 'Esta OT tiene un tecnico propio asignado: use la opcion FH.' : 'Asigne primero un autonomo a la OT.'); return; } }
-        window.__enlacesDriveMail = '';
-        enlacesPedidoOperario(obra).then(t => { window.__enlacesDriveMail = t; });
-
         const existingModal = document.getElementById('modal-pedido-autonomo');
         if(existingModal) existingModal.remove();
-
         const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
         if (!tv) { alert('Trabajo valorado no encontrado.'); return; }
-        const tareasTexto = tv.tareas && tv.tareas.length > 0
-            ? tv.tareas.map(t => `  - ${t.descripcion}`).join('\n')
-            : '  (Sin tareas detalladas)';
-        const importeTexto = tv.importe && tv.importe > 0
-            ? parseFloat(tv.importe).toFixed(2)
-            : '0.00';
-        const fechaInicio = obra.fecha_inicio || 'Por definir';
-        const fechaFin = obra.fecha_fin || 'Por definir';
         const nombreAutonomo = obra.id_autonomo || 'Autónomo no asignado';
-        
-        function generarCuerpoOpcionA(nombreProveedor, nombreAutonomo, id_ot, direccion, fechaInicio, fechaFin, tareasTexto, importeTexto) {
-            return `Apreciado ${nombreProveedor},\n\nSirva este correo para lanzar un pedido a ${nombreAutonomo}:\n\nOT: ${id_ot}\nDirección: ${direccion}\nFecha inicio: ${fechaInicio}\nFecha fin: ${fechaFin}\n\nTAREAS VALORADAS:\n${tareasTexto}\n\nIMPORTE TOTAL DE LOS TRABAJOS = ${importeTexto} EUR\n\nAtentamente,`;
-        }
-        function generarCuerpoOpcionB(nombreAutonomo, id_ot, direccion, fechaInicio, fechaFin, tareasTexto, importeTexto) {
-            return `Apreciado ${nombreAutonomo},\n\nSirva este correo para lanzar un pedido a usted mismo:\n\nOT: ${id_ot}\nDirección: ${direccion}\nFecha inicio: ${fechaInicio}\nFecha fin: ${fechaFin}\n\nTAREAS VALORADAS:\n${tareasTexto}\n\nIMPORTE TOTAL DE LOS TRABAJOS = ${importeTexto} EUR\n\nAtentamente,`;
-        }
-
         let proveedoresOptions = `<option value="">-- Seleccionar Proveedor --</option>`;
-        maestros.proveedores.forEach(p => {
-            proveedoresOptions += `<option value="${p.email}" data-nombre="${p.nombre}">${p.nombre} (${p.email})</option>`;
-        });
-
-        const autonomo = maestros.autonomos.find(a => a.nombre === obra.id_autonomo);
+        (maestros.proveedores || []).forEach(p => { proveedoresOptions += `<option value="${escH(p.email)}">${escH(p.nombre)} (${escH(p.email)})</option>`; });
+        const autonomo = (maestros.autonomos || []).find(a => a.nombre === obra.id_autonomo);
         const emailAutonomo = autonomo && autonomo.email ? autonomo.email : '';
-
         const modal = document.createElement('div');
         modal.id = 'modal-pedido-autonomo';
         modal.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.5);z-index:10000;display:flex;align-items:center;justify-content:center;padding:20px;';
@@ -6815,43 +6856,20 @@
             <div style="background:var(--surface);border-radius:8px;padding:25px;max-width:550px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,0.2);position:relative;">
                 <h3 style="margin:0 0 15px 0;font-size:1.1rem;color:var(--text);border-bottom:2px solid var(--line2);padding-bottom:8px;">Enviar Pedido de Trabajo</h3>
                 <div style="margin-bottom:5px;font-size:0.85rem;color:var(--muted);"><b>OT:</b> ${id_ot}</div>
-                <div style="margin-bottom:15px;font-size:0.85rem;color:var(--muted);">${obra.direccion}</div>
-
+                <div style="margin-bottom:15px;font-size:0.85rem;color:var(--muted);">${escH(obra.direccion)}</div>
                 <div style="border:1px dashed var(--line2);border-radius:6px;padding:12px;margin-bottom:15px;background:var(--panel2);">
-                    <div style="font-weight:bold;font-size:0.85rem;color:var(--text);margin-bottom:8px;">Opcion A: Enviar a un Proveedor Registrado</div>
+                    <div style="font-weight:bold;font-size:0.85rem;color:var(--text);margin-bottom:8px;">Opcion A: Enviar al departamento que gestionara el pedido formal</div>
                     <select id="modal-prov-select" style="width:100%;padding:8px;font-size:0.85rem;border:1px solid var(--line2);border-radius:4px;margin-bottom:8px;">${proveedoresOptions}</select>
-                    <button style="width:100%;padding:8px;font-size:0.8rem;background:var(--primary);" onclick="
-                        const sel = document.getElementById('modal-prov-select');
-                        if(!sel.value){ alert('Por favor, seleccione un proveedor.'); return; }
-                        const opt = sel.options[sel.selectedIndex];
-                        const nombreProveedor = opt.dataset.nombre;
-                        const cuerpo = \`${generarCuerpoOpcionA('{proveedor}', nombreAutonomo, id_ot, obra.direccion.replace(/'/g, "\\'"), fechaInicio, fechaFin, tareasTexto.replace(/'/g, "\\'"), importeTexto).replace(/'/g, "\\'").replace(/\`/g, '\\`')}\`.replace('{proveedor}', nombreProveedor);
-                        marcarTVLanzado('${id_ot}', '${tvId}', 'autonomo');
-                        window.location.href = 'mailto:' + sel.value + '?subject=' + encodeURIComponent('Pedido para ${nombreAutonomo} - OT ${id_ot}${getEquipoSuffix(obra)}') + '&body=' + encodeURIComponent(cuerpo + (window.__enlacesDriveMail || ''));
-                        document.getElementById('modal-pedido-autonomo').remove();
-                    ">Enviar al Proveedor Seleccionado</button>
+                    <button style="width:100%;padding:8px;font-size:0.8rem;background:var(--primary);" onclick="enviarPedidoAutonomo('${id_ot}', '${tvId}', 'A')">Enviar al Proveedor Seleccionado</button>
                 </div>
-
                 <div style="border:1px dashed var(--line2);border-radius:6px;padding:12px;margin-bottom:15px;background:var(--panel2);">
                     <div style="font-weight:bold;font-size:0.85rem;color:var(--text);margin-bottom:8px;">Opcion B: Enviar al Autonomo Directamente</div>
-                    <div style="font-size:0.8rem;color:var(--muted);margin-bottom:8px;"><b>${nombreAutonomo}</b><br>${emailAutonomo || 'Email no disponible'}</div>
-                    <button style="width:100%;padding:8px;font-size:0.8rem;background:#27ae60;" onclick="
-                        if(!'${emailAutonomo}'){ alert('No hay email de autonomo disponible.'); return; }
-                        const cuerpo = \`${generarCuerpoOpcionB(nombreAutonomo, id_ot, obra.direccion.replace(/'/g, "\\'"), fechaInicio, fechaFin, tareasTexto.replace(/'/g, "\\'"), importeTexto).replace(/'/g, "\\'").replace(/\`/g, '\\`')}\`;
-                        marcarTVLanzado('${id_ot}', '${tvId}', 'autonomo');
-                        window.location.href = 'mailto:${emailAutonomo}?subject=' + encodeURIComponent('Pedido para ${nombreAutonomo} - OT ${id_ot}${getEquipoSuffix(obra)}') + '&body=' + encodeURIComponent(cuerpo + (window.__enlacesDriveMail || ''));
-                        document.getElementById('modal-pedido-autonomo').remove();
-                    ">Enviar al Autonomo Directamente</button>
+                    <div style="font-size:0.8rem;color:var(--muted);margin-bottom:8px;"><b>${escH(nombreAutonomo)}</b><br>${escH(emailAutonomo) || 'Email no disponible'}</div>
+                    <button style="width:100%;padding:8px;font-size:0.8rem;background:#27ae60;" onclick="enviarPedidoAutonomo('${id_ot}', '${tvId}', 'B')">Enviar al Autonomo Directamente</button>
                 </div>
-
                 <button style="width:100%;padding:8px;font-size:0.8rem;background:#7f8c8d;" onclick="document.getElementById('modal-pedido-autonomo').remove()">Cancelar</button>
-            </div>
-        `;
-
-        modal.addEventListener('click', function(e) {
-            if(e.target === modal) modal.remove();
-        });
-
+            </div>`;
+        modal.addEventListener('click', function(e) { if(e.target === modal) modal.remove(); });
         document.body.appendChild(modal);
     }
 
@@ -6876,6 +6894,19 @@
         window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
     }
 
+    // Correo 8: asignacion fuera de horario al tecnico propio (trato cercano)
+    async function construirMailFH(obra, tv) {
+        const bl = await bloquesPedidoOperario(obra, tv), tec = obra.id_tecnico || '';
+        const horas = (tv.horas !== undefined && tv.horas !== null && tv.horas !== '') ? `HORAS ESTIMADAS: ${tv.horas} h` : '';
+        const asunto = `FUERA DE HORARIO · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${bl.equipo || 'Sin número'}`;
+        const cuerpo = [
+            `Buenos días ${tec},`, '', 'Te asignamos la siguiente obra fuera de horario:', '',
+            ...bl.datos, '', 'TAREAS VALORADAS', ...bl.tareas, '',
+            ...(horas ? [horas] : []), `IMPORTE: ${bl.importe}`, ...bl.docs, '',
+            'Por favor, confírmanos tu disponibilidad.', '', 'Gracias,', 'RMC Field Service'
+        ].join('\n');
+        return { asunto, cuerpo };
+    }
     async function asignarFueraHoras(id_ot, tvId) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -6886,20 +6917,13 @@
             return;
         }
         const tecnico = maestros.tecnicos.find(t => t.nombre === obra.id_tecnico);
-        const emailDestino = tecnico && tecnico.email ? tecnico.email : obra.id_tecnico;
+        const emailDestino = tecnico && tecnico.email ? tecnico.email : (String(obra.id_tecnico).includes('@') ? obra.id_tecnico : '');
+        if (!emailDestino) { alert(`El tecnico "${obra.id_tecnico}" no tiene correo informado. Anadalo en Datos Maestros > Gestion de Personal.`); return; }
         const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
         if(!tv) { alert('Trabajo valorado no encontrado.'); return; }
-        const tareasTexto = tv.tareas && tv.tareas.length > 0
-            ? tv.tareas.map(t => `  - ${t.descripcion}`).join('\n')
-            : '  (Sin tareas detalladas)';
-        const importeTexto = tv.importe && tv.importe > 0
-            ? `IMPORTE TOTAL DE LOS TRABAJOS: ${parseFloat(tv.importe).toFixed(2)} EUR`
-            : 'IMPORTE TOTAL DE LOS TRABAJOS: A convenir';
-        const asunto = `ASIGNACIÓN FUERA DE HORARIO - OT: ${id_ot}${getEquipoSuffix(obra)}`;
-        const cuerpo = `Estimado ${obra.id_tecnico},\n\nSe le ha asignado la siguiente obra FUERA DE HORARIO:\n\nOT: ${id_ot}\nDIRECCIÓN: ${obra.direccion}\nFECHA INICIO: ${obra.fecha_inicio || 'Por definir'}\nFECHA FIN: ${obra.fecha_fin || 'Por definir'}\n\nTAREAS VALORADAS:\n${tareasTexto}\n\n${importeTexto}\n\nPor favor, confirme su disponibilidad.\n\nAtentamente,\nRMC Field Service`;
-        const enlacesDrive = await enlacesPedidoOperario(obra);
+        const { asunto, cuerpo } = await construirMailFH(obra, tv);
         marcarTVLanzado(id_ot, tvId, 'fh');
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo + enlacesDrive)}`;
+        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
     }
 
     function toggleDocumentacionFirmada(id_ot, valorChecked) {
@@ -7486,7 +7510,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.28.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.36.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -8515,15 +8539,8 @@
         obra.cambios_plan.push(c);
         return c.id;
     }
-    function avisarCambioPlan(id_ot, cid) {
-        const o = mapDatasetToObras()[id_ot]; const c = o && (o.cambios_plan || []).find(x => x.id === cid); if (!c) return;
-        if (!confirm(`Se ha cambiado la planificacion de la OT ${id_ot}.\nNueva fecha: ${c.nueva_inicio} a ${c.nueva_fin}\n\n¿Enviar ahora la notificacion al cliente?`)) return;
-        if (!o.email_coordinacion) { alert('La OT no tiene email de coordinacion informado. Informelo en la ficha para notificar al cliente.'); return; }
-        const asunto = `CAMBIO DE PLANIFICACION: OT ${id_ot} - ${o.direccion}`;
-        const cuerpo = `Buenos dias,\n\nLe informamos de que la fecha prevista de los trabajos de la OT ${id_ot} (${o.direccion}) ha cambiado.\n\nFecha anterior: ${c.anterior_inicio || '-'} a ${c.anterior_fin || '-'}\nNueva fecha:    ${c.nueva_inicio} a ${c.nueva_fin}\n\nDisculpe las molestias.\nUn saludo.`;
-        editarObraToma(id_ot, ob => { const k = (ob.cambios_plan || []).find(x => x.id === cid); if (k) k.notificado = ahoraPlan(); });
-        window.location.href = `mailto:${o.email_coordinacion}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
-    }
+    // El aviso al cliente por un cambio de planificacion es el mismo correo de "Notificacion de inicio" (con el bloque de cambio de fecha)
+    function avisarCambioPlan(id_ot, cid) { notificarInicioObra(id_ot, false, cid); }
     function proponerFechaPlan(id_ot) {
         const i = document.getElementById('prop-ini-' + id_ot).value, f = document.getElementById('prop-fin-' + id_ot).value || i;
         const m = (document.getElementById('prop-mot-' + id_ot).value || '').replace(/[<>]/g, '');
