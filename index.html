@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.37.0</title>
+    <title>RMC Field Service - v3.38.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.37.0</span>
+        <span class="version-badge">Version del Software: v3.38.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -6312,11 +6312,13 @@
     // ---------- Valoracion: horas estimadas x coste hora (autonomo asignado / tecnico propio asignado) ----------
     // ---------- v3.22 Importes y costes protegidos en el servidor ----------
     let ECO_ON = false; const ECO = {}; let COSTES = { TECNICO: {}, AUTONOMO: {} };
+    // v3.38: cambios de importe manual pendientes de que el servidor los confirme (clave 'id_ot|id_tv')
+    const PEND_IMP = {};
     async function cargarImportes() {
         if (!USE_SUPABASE || !SYNC.sb || !currentUser) return;
         const { data, error } = await SYNC.sb.from('ots_importes').select('id_ot,tipo,datos');
         if (error) { ECO_ON = false; return; }  // SQL 006 aun no ejecutado: modo anterior
-        ECO_ON = true; Object.keys(ECO).forEach(k => delete ECO[k]);
+        ECO_ON = true; Object.keys(ECO).forEach(k => delete ECO[k]); Object.keys(PEND_IMP).forEach(k => delete PEND_IMP[k]);
         (data || []).forEach(r => { (ECO[r.id_ot] = ECO[r.id_ot] || {})[r.tipo] = r.datos; });
         if (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR') {
             const c = await SYNC.sb.from('costes_personal').select('tipo,nombre,coste');
@@ -6342,13 +6344,53 @@
     }
     function aplicarEco(o) {
         const e = ECO[o.id_ot] || {}, A = e.AUTONOMO, T = e.TECNICO, g = (x, id) => (x && x.tv && x.tv[id] != null ? x.tv[id] : undefined);
+        const X = o.tipo_personal === 'AUTONOMO' ? A : o.tipo_personal === 'TECNICO' ? T : null;
         (o.trabajos_valorados || []).forEach(tv => {
             tv.importe_autonomo = g(A, tv.id); tv.importe_tecnico = g(T, tv.id);
             const v = o.tipo_personal === 'AUTONOMO' ? tv.importe_autonomo : o.tipo_personal === 'TECNICO' ? tv.importe_tecnico : undefined;
+            const pd = PEND_IMP[o.id_ot + '|' + tv.id], vigente = pd && (Date.now() - pd.ts < 30000);
+            if (vigente && pd.manual) { tv.importe_manual = true; tv.importe = pd.importe; tv.importe_motivo = pd.motivo; return; }
             tv.importe = v === undefined ? 0 : v;
+            delete tv.importe_motivo;
+            if (vigente) { tv.importe_manual = false; const est = estimarImporteTV(o, tv); if (est !== null) tv.importe = est; }
+            else tv.importe_manual = !!(X && X.ov && X.ov[tv.id]);   // el servidor es quien dice si es manual
         });
-        const X = o.tipo_personal === 'AUTONOMO' ? A : o.tipo_personal === 'TECNICO' ? T : null;
         o.importe_trabajos = (X && X.total) || 0;
+    }
+    // v3.38 Coste hora de una persona (null = no se puede saber desde este usuario)
+    function costeHoraPersonal(tipo, nombre) {
+        if (!nombre) return null;
+        if (ECO_ON) {
+            const c = COSTES[tipo] || {};
+            if (nombre in c) return Number(c[nombre]) || 0;
+            return tipoUsuarioPersonal() === 'ALL' ? 0 : null;
+        }
+        const p = ((tipo === 'AUTONOMO' ? maestros.autonomos : maestros.tecnicos) || []).find(x => x.nombre === nombre);
+        return p ? (Number(p.coste_hora) || 0) : 0;
+    }
+    function nombrePersonaTipo(obra, tipo) { return tipo === 'AUTONOMO' ? (obra.id_autonomo || '') : tipo === 'TECNICO' ? (obra.id_tecnico || '') : ''; }
+    // Estimacion en cliente de horas x coste hora del operario del tipo de personal de la OT (null si no se puede)
+    function estimarImporteTV(obra, tv) {
+        if (tv.horas === undefined || tv.horas === null || tv.horas === '') return null;
+        const c = costeHoraPersonal(obra.tipo_personal, nombrePersonaTipo(obra, obra.tipo_personal));
+        return c === null ? null : Math.round((parseFloat(tv.horas) || 0) * c * 100) / 100;
+    }
+    // Avisos para el gestor: por que el importe calculado es 0 o no se puede calcular
+    function avisosImporteTV(obra, tv) {
+        const av = [];
+        if (tv.importe_manual) return av;
+        const hay = tv.horas !== undefined && tv.horas !== null && tv.horas !== '';
+        if (!obra.tipo_personal) { if (hay) av.push('Indique el tipo de personal de la OT (autónomo / técnico propio) para calcular el importe.'); return av; }
+        const nom = nombrePersonaTipo(obra, obra.tipo_personal), et = obra.tipo_personal === 'AUTONOMO' ? 'autónomo' : 'técnico';
+        if (!nom) { if (hay) av.push(`Asigne un ${et} a la OT para calcular el importe.`); return av; }
+        if (costeHoraPersonal(obra.tipo_personal, nom) === 0) av.push(`El ${et} "${nom}" no tiene COSTE HORA informado en Datos Maestros > Gestion de Personal. Importe = 0.`);
+        return av;
+    }
+    // Aviso previo al lanzar un pedido; devuelve true si se puede continuar
+    function confirmarImporteAntesDePedido(obra, tv) {
+        if (parseFloat(tv.importe) > 0) return true;
+        const causa = avisosImporteTV(obra, tv)[0] || (tv.horas === undefined || tv.horas === null || tv.horas === '' ? 'No hay horas estimadas informadas.' : '');
+        return confirm('ATENCION: este trabajo valorado no tiene IMPORTE informado (importe 0).\n' + (causa ? causa + '\n' : '') + '\nEn el correo aparecerá "A convenir".\n\n¿Desea lanzar el pedido de todos modos?');
     }
     function tipoUsuarioPersonal() {
         if (!currentUser) return 'NONE';
@@ -6364,6 +6406,7 @@
         const ct = ((maestros.tecnicos || []).find(t => t.nombre === obra.id_tecnico) || {}).coste_hora || 0;
         (obra.trabajos_valorados || []).forEach(tv => {
             if (tv.horas === undefined || tv.horas === null || tv.horas === '') return; // trabajos antiguos: importe manual
+            if (tv.importe_manual) { tv.importe_autonomo = Math.round((parseFloat(tv.horas) || 0) * ca * 100) / 100; tv.importe_tecnico = Math.round((parseFloat(tv.horas) || 0) * ct * 100) / 100; return; } // v3.38: importe manual, no se recalcula
             const h = parseFloat(tv.horas) || 0;
             tv.importe_autonomo = Math.round(h * ca * 100) / 100;
             tv.importe_tecnico = Math.round(h * ct * 100) / 100;
@@ -6429,6 +6472,7 @@
                     <button class="warning-btn" style="padding:1px 5px; font-size:0.65rem;" onclick="editarTareaValorada('${id}', '${t.id}')">Edit</button>
                     <button class="danger-btn" style="padding:1px 5px; font-size:0.65rem;" onclick="eliminarTareaValorada('${id}', '${t.id}')">x</button>
                 </div>`).join('') || '<span style="font-size:0.75rem; color:var(--text-muted); font-style:italic;">Sin tareas registradas</span>';
+            const avTV = tu === 'ALL' ? avisosImporteTV(obra, tv) : [], histTV = tu === 'ALL' ? historialImporteTV(obra, tv) : [];
             const mAut = tv.lanzado_autonomo_fecha ? `<div><span class="marca-lanzado">&#10003; PEDIDO AUTONOMO LANZADO${tv.lanzado_autonomo_nombre ? ' A ' + tv.lanzado_autonomo_nombre : ''}: ${tv.lanzado_autonomo_fecha}</span></div>` : '';
             const mFh = tv.lanzado_fh_fecha ? `<div><span class="marca-lanzado" style="background:#8e44ad;">&#10003; FH LANZADO${tv.lanzado_fh_nombre ? ' A ' + tv.lanzado_fh_nombre : ''}: ${tv.lanzado_fh_fecha}</span></div>` : '';
             return `
@@ -6440,13 +6484,16 @@
                     <label style="font-weight:bold; color:var(--accent);">Horas estimadas
                         <input type="number" id="horas-tv-${id}-${tv.id}" value="${tv.horas ?? ''}" min="0" step="0.5" placeholder="0" ${tu === 'ALL' ? '' : 'disabled'} onchange="guardarHorasTV('${id}', '${tv.id}')" style="padding:4px 6px; width:100%;"></label>
                     <span></span>
-                    ${verAut ? `<div>Importe valorado Autonomos:<br><b>${fmt(tv.importe_autonomo)}</b></div>` : ''}
-                    ${verTec ? `<div>Importe valorado Tecnico propio (FH):<br><b>${fmt(tv.importe_tecnico)}</b></div>` : ''}
+                    ${verAut ? `<div>Importe valorado Autonomos:<br><b>${obra.id_autonomo ? fmt(tv.importe_autonomo) : '<span style="font-weight:normal;color:var(--muted);">Sin autonomo asignado</span>'}</b></div>` : ''}
+                    ${verTec ? `<div>Importe valorado Tecnico propio (FH):<br><b>${obra.id_tecnico ? fmt(tv.importe_tecnico) : '<span style="font-weight:normal;color:var(--muted);">Sin tecnico asignado</span>'}</b></div>` : ''}
                 </div>
-                <div style="display:flex; align-items:center; gap:6px; margin-bottom:8px;${verTotal ? '' : ' display:none;'}">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:${avTV.length || histTV.length ? '4' : '8'}px;${verTotal ? '' : ' display:none;'}">
                     <span style="font-size:0.75rem; font-weight:bold; color:var(--accent); white-space:nowrap;">Importe (EUR):</span>
-                    <input type="number" id="importe-tv-${id}-${tv.id}" value="${tv.importe || ''}" ${tv.horas !== undefined && tv.horas !== '' ? 'readonly title="Calculado: horas x coste hora"' : ''} placeholder="0,00" step="0.01" min="0" style="padding:5px 8px; font-size:0.85rem; width:120px; min-width:120px;" onchange="guardarImporteTV('${id}', '${tv.id}', this.value)">
+                    <input type="number" id="importe-tv-${id}-${tv.id}" value="${tv.importe || 0}" ${tu === 'ALL' ? '' : 'readonly'} title="${tv.importe_manual ? 'Importe MANUAL (no se recalcula)' : 'Calculado: horas x coste hora. Puede modificarse a mano.'}" placeholder="0,00" step="0.01" min="0" style="padding:5px 8px; font-size:0.85rem; width:120px; min-width:120px;" onchange="guardarImporteTV('${id}', '${tv.id}', this.value)">
+                    ${tv.importe_manual ? `<span style="font-size:0.68rem; font-weight:bold; color:#fff; background:#c0392b; padding:2px 6px; border-radius:3px;">MANUAL</span>${tu === 'ALL' ? `<button class="warning-btn" style="padding:3px 8px; font-size:0.7rem; margin:0;" onclick="recalcularImporteTV('${id}', '${tv.id}')">RECALCULAR</button>` : ''}` : ''}
                 </div>
+                ${tu === 'ALL' ? avTV.map(m => `<div style="font-size:0.72rem; color:#c0392b; font-weight:bold; margin-bottom:4px;">&#9888; ${escH(m)}</div>`).join('') : ''}
+                ${tu === 'ALL' && histTV.length ? `<details style="font-size:0.7rem; color:var(--muted); margin-bottom:8px;"><summary style="cursor:pointer;">Historial del importe (${histTV.length})</summary>${histTV.map(x => `<div style="border-left:2px solid var(--line2); padding-left:6px; margin:3px 0;">${escH(x.fecha)} &middot; ${escH(x.usuario)} &middot; ${x.accion === 'RECALCULO' ? 'RECALCULO' : 'MANUAL'}: ${fmt(x.anterior)} &rarr; ${fmt(x.nuevo)}${x.motivo ? ' &middot; ' + escH(x.motivo) : ''}</div>`).join('')}</details>` : ''}
                 <div style="margin-bottom:6px;">${tareasH}</div>
                 <div style="display:flex; gap:4px; margin-bottom:8px;">
                     <input type="text" id="add-tarea-${id}-${tv.id}" placeholder="Descripcion de la tarea..." style="padding:4px; font-size:0.75rem; flex:1;" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarTareaValorada('${id}', '${tv.id}');}">
@@ -6498,12 +6545,43 @@
         if (!obra) return;
         const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
         if (!tv) return;
-        tv.importe = parseFloat(importe) || 0;
-        sincronizarTrabajosValorados(obra);
-        inyectarObraEnDataset(obra);
-        guardarDatosEnLocalStorage();
+        if (tipoUsuarioPersonal() !== 'ALL') { alert('Solo un supervisor o administrador puede modificar el importe.'); refrescarTrasCambioFicha(obra); return; }
+        const nuevo = Math.round(Math.max(0, parseFloat(importe) || 0) * 100) / 100, ant = parseFloat(tv.importe) || 0;
+        if (nuevo === ant && tv.importe_manual) return;
+        if (nuevo === ant && !tv.importe_manual && !confirm('El importe coincide con el calculado. ¿Fijarlo igualmente como importe MANUAL?')) { refrescarTrasCambioFicha(obra); return; }
+        const motivo = prompt('Motivo del cambio de importe (opcional):', '');
+        if (motivo === null) { refrescarTrasCambioFicha(obra); return; }   // cancelado: se restaura el valor anterior
+        const mot = motivo.trim().slice(0, 200);
+        tv.importe = nuevo; tv.importe_manual = true; tv.importe_motivo = mot;
+        if (ECO_ON) PEND_IMP[id_ot + '|' + tvId] = { manual: true, importe: nuevo, motivo: mot, ts: Date.now() };
+        else { (tv.historial = tv.historial || []).push({ fecha: ahoraFechaHora(), usuario: (currentUser && (currentUser.email || currentUser.nombre)) || 'local', accion: 'MANUAL', anterior: ant, nuevo: nuevo, motivo: mot }); delete tv.importe_motivo; }
+        guardarYRefrescarObra(obra);
     }
-
+    function recalcularImporteTV(id_ot, tvId) {
+        const obra = mapDatasetToObras()[id_ot];
+        if (!obra) return;
+        const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
+        if (!tv || !tv.importe_manual) return;
+        if (tipoUsuarioPersonal() !== 'ALL') { alert('Solo un supervisor o administrador puede recalcular el importe.'); return; }
+        if (!confirm('Se descartara el importe manual y se volvera a calcular (horas x coste hora). ¿Continuar?')) return;
+        const ant = parseFloat(tv.importe) || 0;
+        tv.importe_manual = false; delete tv.importe_motivo;
+        if (ECO_ON) { PEND_IMP[id_ot + '|' + tvId] = { manual: false, ts: Date.now() }; const est = estimarImporteTV(obra, tv); tv.importe = est === null ? 0 : est; }
+        else {
+            const hay = tv.horas !== undefined && tv.horas !== null && tv.horas !== '';
+            if (!hay) tv.importe = 0;
+            aplicarCostesTrabajos(obra);
+            (tv.historial = tv.historial || []).push({ fecha: ahoraFechaHora(), usuario: (currentUser && (currentUser.email || currentUser.nombre)) || 'local', accion: 'RECALCULO', anterior: ant, nuevo: parseFloat(tv.importe) || 0, motivo: '' });
+        }
+        guardarYRefrescarObra(obra);
+    }
+    // Historial de cambios del importe de un trabajo valorado (servidor: ots_importes.datos.hist; local: tv.historial)
+    function historialImporteTV(obra, tv) {
+        let h = [];
+        if (ECO_ON) { const e = ECO[obra.id_ot] || {}; ['AUTONOMO', 'TECNICO'].forEach(t => { if (e[t] && Array.isArray(e[t].hist)) h = h.concat(e[t].hist.filter(x => x.tv === tv.id)); }); }
+        else h = Array.isArray(tv.historial) ? tv.historial.slice() : [];
+        return h.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+    }
     function agregarTareaValorada(id_ot, tvId) {
         const input = document.getElementById(`add-tarea-${id_ot}-${tvId}`);
         if (!input) return;
@@ -6755,6 +6833,7 @@
             if (!destino) { alert('No hay email de autonomo disponible.'); return; }
         }
         const { asunto, cuerpo } = await construirMailPedidoAutonomo(obra, tv, variante);
+        if (!confirmarImporteAntesDePedido(obra, tv)) return;   // v3.38: aviso si el importe es 0 / no informado
         const m = document.getElementById('modal-pedido-autonomo'); if (m) m.remove();
         marcarTVLanzado(id_ot, tvId, 'autonomo');
         window.location.href = `mailto:${destino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
@@ -6844,6 +6923,7 @@
         if (!emailDestino) { alert(`El tecnico "${obra.id_tecnico}" no tiene correo informado. Anadalo en Datos Maestros > Gestion de Personal.`); return; }
         const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
         if(!tv) { alert('Trabajo valorado no encontrado.'); return; }
+        if (!confirmarImporteAntesDePedido(obra, tv)) return;   // v3.38: aviso si el importe es 0 / no informado
         const { asunto, cuerpo } = await construirMailFH(obra, tv);
         marcarTVLanzado(id_ot, tvId, 'fh');
         window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
@@ -7433,7 +7513,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.37.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.38.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
