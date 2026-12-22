@@ -4186,6 +4186,7 @@
             const seleccionado = seleccionProveedorPedido[obra.id_ot] === p.nombre ? 'selected' : '';
             optProveedores += `<option value="${p.nombre}" ${seleccionado}>${p.nombre}</option>`;
         });
+        if (obra.requiere_ingenieria) (maestros.ingenieria || []).forEach(m => { optProveedores += `<option value="${m.nombre}" ${seleccionProveedorPedido[obra.id_ot] === m.nombre ? 'selected' : ''}>Ingeniería · ${m.nombre}</option>`; });
 
         let pedidosHtml = (obra.pedidos || []).map(p => {
             let filasArt = p.articulos.map(a => `
@@ -4375,6 +4376,7 @@
             <div class="card-section sec-documental" data-sec="documental">
                 <div class="section-title"><span class="sec-icon">&#128193;</span>Gestion Documental</div>
                 ${documentosTomaHtml(obra, DRIVE_DOCS_FIN, 'Documentos finales (Google Drive)')}
+                ${documentosFirmadosHtml(obra)}
                 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
                     <label style="font-size:0.8rem; font-weight:bold; color:var(--text); display:flex; align-items:center; gap:6px; cursor:pointer;">
                         <input type="checkbox" ${obra.documentacion_firmada?'checked':''} onchange="toggleDocumentacionFirmada('${obra.id_ot}', this.checked)" style="width:16px; height:16px; cursor:pointer;">
@@ -5167,7 +5169,8 @@
         // Mejora: si no hay ningun proveedor homologado dado de alta todavia, se avisa con
         // un mensaje especifico indicando donde registrarlo, en lugar del generico "seleccione
         // un proveedor" (que confundia, porque el desplegable ni siquiera tenia opciones).
-        if (!maestros.proveedores || maestros.proveedores.length === 0) {
+        const _oIng = mapDatasetToObras()[id_ot];
+        if ((!maestros.proveedores || maestros.proveedores.length === 0) && !(_oIng && _oIng.requiere_ingenieria && (maestros.ingenieria || []).length)) {
             alert("Todavia no hay ningun proveedor homologado registrado.\n\nVaya a 'Configuraciones Maestras' > 'Gestion de Proveedores' para dar de alta al menos uno antes de generar un pedido.");
             return;
         }
@@ -5587,7 +5590,7 @@
     function reclamarPedido(id_ot, id_pedido) {
         const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
         const ped = obra.pedidos.find(p => p.id_pedido === id_pedido); if (!ped) return;
-        const provObj = (maestros.proveedores || []).find(x => x.nombre === ped.email_proveedor);
+        const provObj = destinoPedido(ped.email_proveedor);
         const nombreProv = provObj ? provObj.nombre : (ped.email_proveedor || '');
         const emailDestino = provObj ? (provObj.email || '') : (String(ped.email_proveedor || '').includes('@') ? ped.email_proveedor : '');
         if (!emailDestino) { alert(`El proveedor "${nombreProv}" no tiene correo informado. Anadalo en Datos Maestros > Gestion de Proveedores.`); return; }
@@ -5609,7 +5612,7 @@
             return;
         }
         // El pedido guarda el NOMBRE del proveedor; el correo se busca en Gestion de Proveedores.
-        const provObj = (maestros.proveedores || []).find(x => x.nombre === ped.email_proveedor);
+        const provObj = destinoPedido(ped.email_proveedor);
         const nombreProv = provObj ? provObj.nombre : ped.email_proveedor;
         const emailDestino = provObj ? (provObj.email || '') : (String(ped.email_proveedor).includes('@') ? ped.email_proveedor : '');
         if (!emailDestino) {
@@ -5625,7 +5628,7 @@
         const minuto = String(hoy.getMinutes()).padStart(2,'0');
         const fechaCorreo = `${anio}-${mes}-${dia} ${hora}:${minuto}`;
 
-        const { asunto, html, texto } = construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo);
+        const { asunto, html, texto } = construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo, provObj && provObj.ing);
 
         // Marca de pedido lanzado: se registra la primera vez; si se reenvia se conserva la fecha y hora iniciales.
         if(!ped.lanzado_fecha) {
@@ -6312,13 +6315,11 @@
     // ---------- Valoracion: horas estimadas x coste hora (autonomo asignado / tecnico propio asignado) ----------
     // ---------- v3.22 Importes y costes protegidos en el servidor ----------
     let ECO_ON = false; const ECO = {}; let COSTES = { TECNICO: {}, AUTONOMO: {} };
-    // v3.38: cambios de importe manual pendientes de que el servidor los confirme (clave 'id_ot|id_tv')
-    const PEND_IMP = {};
     async function cargarImportes() {
         if (!USE_SUPABASE || !SYNC.sb || !currentUser) return;
         const { data, error } = await SYNC.sb.from('ots_importes').select('id_ot,tipo,datos');
         if (error) { ECO_ON = false; return; }  // SQL 006 aun no ejecutado: modo anterior
-        ECO_ON = true; Object.keys(ECO).forEach(k => delete ECO[k]); Object.keys(PEND_IMP).forEach(k => delete PEND_IMP[k]);
+        ECO_ON = true; Object.keys(ECO).forEach(k => delete ECO[k]);
         (data || []).forEach(r => { (ECO[r.id_ot] = ECO[r.id_ot] || {})[r.tipo] = r.datos; });
         if (currentUser.perfil === 'ADMIN' || currentUser.perfil === 'SUPERVISOR') {
             const c = await SYNC.sb.from('costes_personal').select('tipo,nombre,coste');
@@ -6344,53 +6345,13 @@
     }
     function aplicarEco(o) {
         const e = ECO[o.id_ot] || {}, A = e.AUTONOMO, T = e.TECNICO, g = (x, id) => (x && x.tv && x.tv[id] != null ? x.tv[id] : undefined);
-        const X = o.tipo_personal === 'AUTONOMO' ? A : o.tipo_personal === 'TECNICO' ? T : null;
         (o.trabajos_valorados || []).forEach(tv => {
             tv.importe_autonomo = g(A, tv.id); tv.importe_tecnico = g(T, tv.id);
             const v = o.tipo_personal === 'AUTONOMO' ? tv.importe_autonomo : o.tipo_personal === 'TECNICO' ? tv.importe_tecnico : undefined;
-            const pd = PEND_IMP[o.id_ot + '|' + tv.id], vigente = pd && (Date.now() - pd.ts < 30000);
-            if (vigente && pd.manual) { tv.importe_manual = true; tv.importe = pd.importe; tv.importe_motivo = pd.motivo; return; }
             tv.importe = v === undefined ? 0 : v;
-            delete tv.importe_motivo;
-            if (vigente) { tv.importe_manual = false; const est = estimarImporteTV(o, tv); if (est !== null) tv.importe = est; }
-            else tv.importe_manual = !!(X && X.ov && X.ov[tv.id]);   // el servidor es quien dice si es manual
         });
+        const X = o.tipo_personal === 'AUTONOMO' ? A : o.tipo_personal === 'TECNICO' ? T : null;
         o.importe_trabajos = (X && X.total) || 0;
-    }
-    // v3.38 Coste hora de una persona (null = no se puede saber desde este usuario)
-    function costeHoraPersonal(tipo, nombre) {
-        if (!nombre) return null;
-        if (ECO_ON) {
-            const c = COSTES[tipo] || {};
-            if (nombre in c) return Number(c[nombre]) || 0;
-            return tipoUsuarioPersonal() === 'ALL' ? 0 : null;
-        }
-        const p = ((tipo === 'AUTONOMO' ? maestros.autonomos : maestros.tecnicos) || []).find(x => x.nombre === nombre);
-        return p ? (Number(p.coste_hora) || 0) : 0;
-    }
-    function nombrePersonaTipo(obra, tipo) { return tipo === 'AUTONOMO' ? (obra.id_autonomo || '') : tipo === 'TECNICO' ? (obra.id_tecnico || '') : ''; }
-    // Estimacion en cliente de horas x coste hora del operario del tipo de personal de la OT (null si no se puede)
-    function estimarImporteTV(obra, tv) {
-        if (tv.horas === undefined || tv.horas === null || tv.horas === '') return null;
-        const c = costeHoraPersonal(obra.tipo_personal, nombrePersonaTipo(obra, obra.tipo_personal));
-        return c === null ? null : Math.round((parseFloat(tv.horas) || 0) * c * 100) / 100;
-    }
-    // Avisos para el gestor: por que el importe calculado es 0 o no se puede calcular
-    function avisosImporteTV(obra, tv) {
-        const av = [];
-        if (tv.importe_manual) return av;
-        const hay = tv.horas !== undefined && tv.horas !== null && tv.horas !== '';
-        if (!obra.tipo_personal) { if (hay) av.push('Indique el tipo de personal de la OT (autónomo / técnico propio) para calcular el importe.'); return av; }
-        const nom = nombrePersonaTipo(obra, obra.tipo_personal), et = obra.tipo_personal === 'AUTONOMO' ? 'autónomo' : 'técnico';
-        if (!nom) { if (hay) av.push(`Asigne un ${et} a la OT para calcular el importe.`); return av; }
-        if (costeHoraPersonal(obra.tipo_personal, nom) === 0) av.push(`El ${et} "${nom}" no tiene COSTE HORA informado en Datos Maestros > Gestion de Personal. Importe = 0.`);
-        return av;
-    }
-    // Aviso previo al lanzar un pedido; devuelve true si se puede continuar
-    function confirmarImporteAntesDePedido(obra, tv) {
-        if (parseFloat(tv.importe) > 0) return true;
-        const causa = avisosImporteTV(obra, tv)[0] || (tv.horas === undefined || tv.horas === null || tv.horas === '' ? 'No hay horas estimadas informadas.' : '');
-        return confirm('ATENCION: este trabajo valorado no tiene IMPORTE informado (importe 0).\n' + (causa ? causa + '\n' : '') + '\nEn el correo aparecerá "A convenir".\n\n¿Desea lanzar el pedido de todos modos?');
     }
     function tipoUsuarioPersonal() {
         if (!currentUser) return 'NONE';
@@ -6406,7 +6367,6 @@
         const ct = ((maestros.tecnicos || []).find(t => t.nombre === obra.id_tecnico) || {}).coste_hora || 0;
         (obra.trabajos_valorados || []).forEach(tv => {
             if (tv.horas === undefined || tv.horas === null || tv.horas === '') return; // trabajos antiguos: importe manual
-            if (tv.importe_manual) { tv.importe_autonomo = Math.round((parseFloat(tv.horas) || 0) * ca * 100) / 100; tv.importe_tecnico = Math.round((parseFloat(tv.horas) || 0) * ct * 100) / 100; return; } // v3.38: importe manual, no se recalcula
             const h = parseFloat(tv.horas) || 0;
             tv.importe_autonomo = Math.round(h * ca * 100) / 100;
             tv.importe_tecnico = Math.round(h * ct * 100) / 100;
@@ -6472,7 +6432,6 @@
                     <button class="warning-btn" style="padding:1px 5px; font-size:0.65rem;" onclick="editarTareaValorada('${id}', '${t.id}')">Edit</button>
                     <button class="danger-btn" style="padding:1px 5px; font-size:0.65rem;" onclick="eliminarTareaValorada('${id}', '${t.id}')">x</button>
                 </div>`).join('') || '<span style="font-size:0.75rem; color:var(--text-muted); font-style:italic;">Sin tareas registradas</span>';
-            const avTV = tu === 'ALL' ? avisosImporteTV(obra, tv) : [], histTV = tu === 'ALL' ? historialImporteTV(obra, tv) : [];
             const mAut = tv.lanzado_autonomo_fecha ? `<div><span class="marca-lanzado">&#10003; PEDIDO AUTONOMO LANZADO${tv.lanzado_autonomo_nombre ? ' A ' + tv.lanzado_autonomo_nombre : ''}: ${tv.lanzado_autonomo_fecha}</span></div>` : '';
             const mFh = tv.lanzado_fh_fecha ? `<div><span class="marca-lanzado" style="background:#8e44ad;">&#10003; FH LANZADO${tv.lanzado_fh_nombre ? ' A ' + tv.lanzado_fh_nombre : ''}: ${tv.lanzado_fh_fecha}</span></div>` : '';
             return `
@@ -6484,16 +6443,13 @@
                     <label style="font-weight:bold; color:var(--accent);">Horas estimadas
                         <input type="number" id="horas-tv-${id}-${tv.id}" value="${tv.horas ?? ''}" min="0" step="0.5" placeholder="0" ${tu === 'ALL' ? '' : 'disabled'} onchange="guardarHorasTV('${id}', '${tv.id}')" style="padding:4px 6px; width:100%;"></label>
                     <span></span>
-                    ${verAut ? `<div>Importe valorado Autonomos:<br><b>${obra.id_autonomo ? fmt(tv.importe_autonomo) : '<span style="font-weight:normal;color:var(--muted);">Sin autonomo asignado</span>'}</b></div>` : ''}
-                    ${verTec ? `<div>Importe valorado Tecnico propio (FH):<br><b>${obra.id_tecnico ? fmt(tv.importe_tecnico) : '<span style="font-weight:normal;color:var(--muted);">Sin tecnico asignado</span>'}</b></div>` : ''}
+                    ${verAut ? `<div>Importe valorado Autonomos:<br><b>${fmt(tv.importe_autonomo)}</b></div>` : ''}
+                    ${verTec ? `<div>Importe valorado Tecnico propio (FH):<br><b>${fmt(tv.importe_tecnico)}</b></div>` : ''}
                 </div>
-                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:${avTV.length || histTV.length ? '4' : '8'}px;${verTotal ? '' : ' display:none;'}">
+                <div style="display:flex; align-items:center; gap:6px; margin-bottom:8px;${verTotal ? '' : ' display:none;'}">
                     <span style="font-size:0.75rem; font-weight:bold; color:var(--accent); white-space:nowrap;">Importe (EUR):</span>
-                    <input type="number" id="importe-tv-${id}-${tv.id}" value="${tv.importe || 0}" ${tu === 'ALL' ? '' : 'readonly'} title="${tv.importe_manual ? 'Importe MANUAL (no se recalcula)' : 'Calculado: horas x coste hora. Puede modificarse a mano.'}" placeholder="0,00" step="0.01" min="0" style="padding:5px 8px; font-size:0.85rem; width:120px; min-width:120px;" onchange="guardarImporteTV('${id}', '${tv.id}', this.value)">
-                    ${tv.importe_manual ? `<span style="font-size:0.68rem; font-weight:bold; color:#fff; background:#c0392b; padding:2px 6px; border-radius:3px;">MANUAL</span>${tu === 'ALL' ? `<button class="warning-btn" style="padding:3px 8px; font-size:0.7rem; margin:0;" onclick="recalcularImporteTV('${id}', '${tv.id}')">RECALCULAR</button>` : ''}` : ''}
+                    <input type="number" id="importe-tv-${id}-${tv.id}" value="${tv.importe || ''}" ${tv.horas !== undefined && tv.horas !== '' ? 'readonly title="Calculado: horas x coste hora"' : ''} placeholder="0,00" step="0.01" min="0" style="padding:5px 8px; font-size:0.85rem; width:120px; min-width:120px;" onchange="guardarImporteTV('${id}', '${tv.id}', this.value)">
                 </div>
-                ${tu === 'ALL' ? avTV.map(m => `<div style="font-size:0.72rem; color:#c0392b; font-weight:bold; margin-bottom:4px;">&#9888; ${escH(m)}</div>`).join('') : ''}
-                ${tu === 'ALL' && histTV.length ? `<details style="font-size:0.7rem; color:var(--muted); margin-bottom:8px;"><summary style="cursor:pointer;">Historial del importe (${histTV.length})</summary>${histTV.map(x => `<div style="border-left:2px solid var(--line2); padding-left:6px; margin:3px 0;">${escH(x.fecha)} &middot; ${escH(x.usuario)} &middot; ${x.accion === 'RECALCULO' ? 'RECALCULO' : 'MANUAL'}: ${fmt(x.anterior)} &rarr; ${fmt(x.nuevo)}${x.motivo ? ' &middot; ' + escH(x.motivo) : ''}</div>`).join('')}</details>` : ''}
                 <div style="margin-bottom:6px;">${tareasH}</div>
                 <div style="display:flex; gap:4px; margin-bottom:8px;">
                     <input type="text" id="add-tarea-${id}-${tv.id}" placeholder="Descripcion de la tarea..." style="padding:4px; font-size:0.75rem; flex:1;" onkeydown="if(event.key==='Enter'){event.preventDefault();agregarTareaValorada('${id}', '${tv.id}');}">
@@ -6545,43 +6501,12 @@
         if (!obra) return;
         const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
         if (!tv) return;
-        if (tipoUsuarioPersonal() !== 'ALL') { alert('Solo un supervisor o administrador puede modificar el importe.'); refrescarTrasCambioFicha(obra); return; }
-        const nuevo = Math.round(Math.max(0, parseFloat(importe) || 0) * 100) / 100, ant = parseFloat(tv.importe) || 0;
-        if (nuevo === ant && tv.importe_manual) return;
-        if (nuevo === ant && !tv.importe_manual && !confirm('El importe coincide con el calculado. ¿Fijarlo igualmente como importe MANUAL?')) { refrescarTrasCambioFicha(obra); return; }
-        const motivo = prompt('Motivo del cambio de importe (opcional):', '');
-        if (motivo === null) { refrescarTrasCambioFicha(obra); return; }   // cancelado: se restaura el valor anterior
-        const mot = motivo.trim().slice(0, 200);
-        tv.importe = nuevo; tv.importe_manual = true; tv.importe_motivo = mot;
-        if (ECO_ON) PEND_IMP[id_ot + '|' + tvId] = { manual: true, importe: nuevo, motivo: mot, ts: Date.now() };
-        else { (tv.historial = tv.historial || []).push({ fecha: ahoraFechaHora(), usuario: (currentUser && (currentUser.email || currentUser.nombre)) || 'local', accion: 'MANUAL', anterior: ant, nuevo: nuevo, motivo: mot }); delete tv.importe_motivo; }
-        guardarYRefrescarObra(obra);
+        tv.importe = parseFloat(importe) || 0;
+        sincronizarTrabajosValorados(obra);
+        inyectarObraEnDataset(obra);
+        guardarDatosEnLocalStorage();
     }
-    function recalcularImporteTV(id_ot, tvId) {
-        const obra = mapDatasetToObras()[id_ot];
-        if (!obra) return;
-        const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
-        if (!tv || !tv.importe_manual) return;
-        if (tipoUsuarioPersonal() !== 'ALL') { alert('Solo un supervisor o administrador puede recalcular el importe.'); return; }
-        if (!confirm('Se descartara el importe manual y se volvera a calcular (horas x coste hora). ¿Continuar?')) return;
-        const ant = parseFloat(tv.importe) || 0;
-        tv.importe_manual = false; delete tv.importe_motivo;
-        if (ECO_ON) { PEND_IMP[id_ot + '|' + tvId] = { manual: false, ts: Date.now() }; const est = estimarImporteTV(obra, tv); tv.importe = est === null ? 0 : est; }
-        else {
-            const hay = tv.horas !== undefined && tv.horas !== null && tv.horas !== '';
-            if (!hay) tv.importe = 0;
-            aplicarCostesTrabajos(obra);
-            (tv.historial = tv.historial || []).push({ fecha: ahoraFechaHora(), usuario: (currentUser && (currentUser.email || currentUser.nombre)) || 'local', accion: 'RECALCULO', anterior: ant, nuevo: parseFloat(tv.importe) || 0, motivo: '' });
-        }
-        guardarYRefrescarObra(obra);
-    }
-    // Historial de cambios del importe de un trabajo valorado (servidor: ots_importes.datos.hist; local: tv.historial)
-    function historialImporteTV(obra, tv) {
-        let h = [];
-        if (ECO_ON) { const e = ECO[obra.id_ot] || {}; ['AUTONOMO', 'TECNICO'].forEach(t => { if (e[t] && Array.isArray(e[t].hist)) h = h.concat(e[t].hist.filter(x => x.tv === tv.id)); }); }
-        else h = Array.isArray(tv.historial) ? tv.historial.slice() : [];
-        return h.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
-    }
+
     function agregarTareaValorada(id_ot, tvId) {
         const input = document.getElementById(`add-tarea-${id_ot}-${tvId}`);
         if (!input) return;
@@ -6833,7 +6758,6 @@
             if (!destino) { alert('No hay email de autonomo disponible.'); return; }
         }
         const { asunto, cuerpo } = await construirMailPedidoAutonomo(obra, tv, variante);
-        if (!confirmarImporteAntesDePedido(obra, tv)) return;   // v3.38: aviso si el importe es 0 / no informado
         const m = document.getElementById('modal-pedido-autonomo'); if (m) m.remove();
         marcarTVLanzado(id_ot, tvId, 'autonomo');
         window.location.href = `mailto:${destino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
@@ -6923,7 +6847,6 @@
         if (!emailDestino) { alert(`El tecnico "${obra.id_tecnico}" no tiene correo informado. Anadalo en Datos Maestros > Gestion de Personal.`); return; }
         const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
         if(!tv) { alert('Trabajo valorado no encontrado.'); return; }
-        if (!confirmarImporteAntesDePedido(obra, tv)) return;   // v3.38: aviso si el importe es 0 / no informado
         const { asunto, cuerpo } = await construirMailFH(obra, tv);
         marcarTVLanzado(id_ot, tvId, 'fh');
         window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
@@ -7137,7 +7060,8 @@
                     origen: row.origen || "VENTA",
                     lineas_toma: row.lineas_toma ? JSON.parse(JSON.stringify(row.lineas_toma)) : [],
                     documentos: row.documentos ? JSON.parse(JSON.stringify(row.documentos)) : {},
-                    cambios_plan: row.cambios_plan ? JSON.parse(JSON.stringify(row.cambios_plan)) : []
+                    cambios_plan: row.cambios_plan ? JSON.parse(JSON.stringify(row.cambios_plan)) : [],
+                    documentos_firmados: row.documentos_firmados ? JSON.parse(JSON.stringify(row.documentos_firmados)) : []
                 };
             } else {
                 obras[row.id_ot].tipo_personal = row.tipo_personal || obras[row.id_ot].tipo_personal || "";
@@ -7312,7 +7236,8 @@
             origen: obra.origen || "VENTA",
             lineas_toma: JSON.parse(JSON.stringify(obra.lineas_toma || [])),
             documentos: JSON.parse(JSON.stringify(obra.documentos || {})),
-            cambios_plan: JSON.parse(JSON.stringify(obra.cambios_plan || []))
+            cambios_plan: JSON.parse(JSON.stringify(obra.cambios_plan || [])),
+            documentos_firmados: JSON.parse(JSON.stringify(obra.documentos_firmados || []))
         };
         // GUARDA: si el codigo pone en la ficha un campo que no esta en esta lista, NO se guardaria ni entraria en la copia.
         const _persist = new Set([...Object.keys(baseFields), 'pedidos']);
@@ -8394,7 +8319,7 @@
     function lineasTomaHtml(obra) {
         normalizarLineasToma(obra);
         const id = obra.id_ot, oca = obra.origen === 'OCA', L = obra.lineas_toma, pend = materialesSinPedir(obra), sinArt = defectosSinArticulo(obra);
-        const provs = '<option value="">-- Proveedor --</option>' + (maestros.proveedores || []).map(p => `<option value="${escH(p.nombre)}">${escH(p.nombre)}</option>`).join('');
+        const provs = '<option value="">-- Proveedor --</option>' + (maestros.proveedores || []).map(p => `<option value="${escH(p.nombre)}">${escH(p.nombre)}</option>`).join('') + (obra.requiere_ingenieria ? (maestros.ingenieria || []).map(m => `<option value="${escH(m.nombre)}">Ingeniería · ${escH(m.nombre)}</option>`).join('') : '');
         const mat = (lid, aid, m) => `<div style="display:flex; gap:6px; align-items:center; margin-left:${aid ? 18 : 8}px;">
             ${m.pedido ? '<span style="color:var(--ok);" title="Pedido">&#10003;</span>' : `<input type="checkbox" class="mp-chk-${id}" value="${m.id}" checked>`}
             <span style="flex:1;">${escH(m.cantidad)} x ${escH(m.nombre)}</span>
@@ -8438,17 +8363,17 @@
         { k: 'presupuesto', t: 'Presupuesto aceptado' }
     ];
     const DRIVE_DOCS_FIN = [
-        { k: 'acta_garantia', t: 'Acta de entrega y Garantia (obligatorio)' },
-        { k: 'pruebas_finales', t: 'Control pruebas finales (obligatorio si requiere ingenieria)' },
-        { k: 'salida_almacen', t: 'Salida Almacen (opcional)' }
+        { k: 'acta_garantia', t: 'Acta de entrega y Garantia' },
+        { k: 'pruebas_finales', t: 'Control pruebas finales' },
+        { k: 'salida_almacen', t: 'Salida Almacen' }
     ];
     const DRIVE_ALL = DRIVE_DOCS.concat(DRIVE_DOCS_FIN);
     const DRIVE_MAX_MB = 20;
     function documentosFinalesFaltantes(obra) {
         if (!USE_SUPABASE) return [];
-        const d = obra.documentos || {}, f = [];
-        if (!d.acta_garantia) f.push('Acta de entrega y Garantia');
-        if (obra.requiere_ingenieria && !d.pruebas_finales) f.push('Control pruebas finales');
+        const cub = firmadosCubiertos(obra), f = [];
+        if (!cub.has('acta_garantia')) f.push('Acta de entrega y garantía firmada');
+        if (obra.requiere_ingenieria && !cub.has('pruebas_finales')) f.push('Control pruebas finales firmado');
         return f;
     }
     // Texto con enlaces "cualquiera con el enlace" de los documentos indicados, para pegar en los correos.
@@ -8470,9 +8395,9 @@
         if (comoJson) { h['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
         return fetch(`${SUPABASE_URL}/functions/v1/drive-files`, { method: 'POST', headers: h, body });
     }
-    const DRIVE_FN_VER = '1.3';
+    const DRIVE_FN_VER = '1.4';
     const driveVersionOk = res => res.headers.get('X-RMC-Drive') === DRIVE_FN_VER;
-    const DRIVE_MSG_VER = 'La funcion "drive-files" desplegada en Supabase no es la version 1.3 de RMC. Vuelva a pegar el archivo drive-files/index.ts (ver GUIA_GOOGLE_DRIVE.md, paso 4) y pulse Deploy.';
+    const DRIVE_MSG_VER = 'La funcion "drive-files" desplegada en Supabase no es la version 1.4 de RMC. Vuelva a pegar el archivo drive-files/index.ts (ver GUIA_GOOGLE_DRIVE.md, paso 4) y pulse Deploy.';
     async function driveError(res) {
         try { const j = await res.json(); return j.error || ('Error ' + res.status); } catch (e) { return 'Error ' + res.status + ' (¿esta desplegada la funcion drive-files?)'; }
     }
@@ -8737,6 +8662,7 @@
             asunto: 'RECORDATORIO · TOMA DE DATOS PENDIENTE · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
             texto: 'Buenos días {{NOMBRE}},\n\nTe recordamos que sigue pendiente la toma de datos que te pedimos el {{FECHA_SOLICITUD}}.\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n{{FECHA_LIMITE}}\n\nEntra en la aplicación ({{ENLACE_APP}}), abre la OT en "Toma Datos", completa los materiales necesarios y marca "Toma de datos realizada".\n\nSi ya la has hecho, revisa que esté marcada como realizada. Si hay algún problema, avísanos.\n\nGracias,\nRMC Field Service' }
     };
+    PLANTILLAS_DEF.pedido_ingenieria = Object.assign({}, PLANTILLAS_DEF.pedido_proveedor, { nombre: '4b · Pedido a Ingeniería (texto provisional: igual que proveedor)' });
     const FUENTES_CORREO = ['Calibri', 'Arial', 'Verdana', 'Times New Roman', 'Georgia', 'Courier New'];
     // texto plano con {{CAMPOS}} -> HTML (las lineas en mayusculas pasan a negrita)
     function textoAHtml(t) {
@@ -8792,13 +8718,13 @@
     }
     const comunes = (obra, extra) => Object.assign({ OT: obra.id_ot, EQUIPO: obra.numero_equipo || obra.equipo || 'Sin número', DIRECCION: obra.direccion, ENLACE_APP: window.location.origin + window.location.pathname }, extra);
     // ---- Constructores (usan las plantillas) ----
-    function construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo) {
+    function construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo, esIng) {
         normalizarLineasToma(obra);
         const porId = {}; (obra.lineas_toma || []).forEach(l => materialesDeLinea(l).forEach(m => { porId[m.id] = m; }));
         const mats = (ped.articulos || []).map(a => { const m = a.material_id && porId[a.material_id]; return `- ${m ? m.cantidad + ' x ' + m.nombre : a.nombre}`; });
         const fotos = [];
         (ped.articulos || []).forEach(a => { const m = a.material_id && porId[a.material_id]; if (m) (m.fotos || []).forEach((f, i) => { if (f.publico) fotos.push(`- ${m.nombre} - foto ${i + 1}: https://drive.google.com/file/d/${f.file_id}/view`); }); });
-        return renderPlantilla('pedido_proveedor', comunes(obra, { PROVEEDOR: nombreProv, FECHA_PEDIDO: fechaCorreo, BLOQUE_MATERIALES: mats.length ? mats : ['(Sin materiales especificados)'], BLOQUE_FOTOS: fotos.length ? ['FOTOS DE LOS MATERIALES (Drive)', ...fotos] : [] }));
+        return renderPlantilla(esIng ? 'pedido_ingenieria' : 'pedido_proveedor', comunes(obra, { PROVEEDOR: nombreProv, FECHA_PEDIDO: fechaCorreo, BLOQUE_MATERIALES: mats.length ? mats : ['(Sin materiales especificados)'], BLOQUE_FOTOS: fotos.length ? ['FOTOS DE LOS MATERIALES (Drive)', ...fotos] : [] }));
     }
     function construirMailReclamoPedido(obra, ped, nombreProv) {
         normalizarLineasToma(obra);
@@ -8862,6 +8788,58 @@
         const r = renderPlantilla(_plantillaSel, ej);
         if (guardada) maestros.plantillas[_plantillaSel] = guardada; else delete maestros.plantillas[_plantillaSel];
         document.getElementById('plt-preview').innerHTML = `<div style="border:1px solid var(--line2);border-radius:6px;padding:10px;background:#fff;color:#000;font-family:Calibri,Arial,sans-serif;font-size:11pt;"><div style="font-size:0.8rem;color:#555;margin-bottom:6px;"><b>Asunto:</b> ${escH(r.asunto)}</div>${r.html}</div>`;
+    }
+
+    // ---------- v3.38 Documentos finales FIRMADOS + pedidos a Ingenieria ----------
+    const DOCS_FIRMADOS = [{ k: 'acta_garantia', t: 'Acta de entrega y garantía firmada' }, { k: 'pruebas_finales', t: 'Control pruebas finales firmado' }, { k: 'salida_almacen', t: 'Salida almacén firmada' }];
+    // Destino de un pedido: proveedor homologado o miembro de Ingenieria
+    function destinoPedido(nombre) {
+        const p = (maestros.proveedores || []).find(x => x.nombre === nombre); if (p) return { nombre: p.nombre, email: p.email || '', ing: false };
+        const i = (maestros.ingenieria || []).find(x => x.nombre === nombre); if (i) return { nombre: i.nombre, email: i.email || '', ing: true };
+        return null;
+    }
+    function firmadosCubiertos(obra) { const s = new Set(); (obra.documentos_firmados || []).forEach(d => (d.incluye || []).forEach(k => s.add(k))); return s; }
+    function puedeSubirFirmados() { const t = tipoUsuarioPersonal(); return USE_SUPABASE && (t === 'ALL' || t === 'TECNICO' || t === 'AUTONOMO'); }
+    function documentosFirmadosHtml(obra) {
+        const id = obra.id_ot, L = obra.documentos_firmados || [], cub = firmadosCubiertos(obra), tit = x => DOCS_FIRMADOS.find(d => d.k === x).t;
+        if (!USE_SUPABASE) return '';
+        const resumen = DOCS_FIRMADOS.map(x => { const ok = cub.has(x.k), req = x.k === 'acta_garantia' || (x.k === 'pruebas_finales' && obra.requiere_ingenieria); return `<div style="color:${ok ? 'var(--ok)' : req ? 'var(--bad)' : 'var(--muted)'};">${ok ? '&#10003;' : req ? '&#10007;' : '&ndash;'} ${x.t}${req && !ok ? ' (obligatorio)' : ''}</div>`; }).join('');
+        const lista = L.map(d => `<div style="background:var(--panel2); border-radius:4px; padding:4px 6px; margin-bottom:4px; font-size:0.75rem;">
+            <b>${escH(d.nombre)}</b> <span style="color:var(--text-muted); font-size:0.65rem;">${escH(d.fecha)} · ${escH(d.usuario)}</span>
+            <div style="font-size:0.7rem;">Contiene: ${(d.incluye || []).map(tit).concat(d.otros ? [escH(d.otros)] : []).join(', ') || '-'}</div>
+            <div style="display:flex; gap:4px; margin-top:3px;"><button class="action-btn" style="padding:2px 8px; font-size:0.7rem;" onclick="abrirFotoMaterial('${id}','${d.file_id}')">Abrir</button>
+            <button class="danger-btn" style="padding:2px 6px; font-size:0.65rem;" onclick="quitarFirmado('${id}','${d.id}')">Quitar</button></div></div>`).join('');
+        const form = puedeSubirFirmados() ? `<div style="border:1px dashed var(--border); border-radius:4px; padding:6px; margin-top:4px; font-size:0.75rem;">
+            <b>Subir documento firmado</b> <span style="color:var(--text-muted);">(marque lo que contiene el archivo)</span>
+            ${DOCS_FIRMADOS.map(x => `<label style="display:flex; gap:5px; align-items:center;"><input type="checkbox" id="fir-${x.k}-${id}"> ${x.t}</label>`).join('')}
+            <input type="text" id="fir-otros-${id}" placeholder="Otros (opcional)" style="width:100%; padding:3px; font-size:0.72rem; margin:3px 0;">
+            <input type="file" style="font-size:0.7rem; max-width:100%;" onchange="subirFirmado('${id}', this)"></div>` : '';
+        return `<div style="border-top:1px dashed var(--border); padding-top:8px; margin-top:8px;">
+            <div style="font-size:0.75rem; font-weight:bold; color:var(--muted); margin-bottom:5px; text-transform:uppercase;">&#128193; Documentos finales firmados (Google Drive)</div>
+            <div style="font-size:0.75rem; margin-bottom:6px;">${resumen}</div>${lista}${form}</div>`;
+    }
+    async function subirFirmado(id_ot, input) {
+        const file = input.files && input.files[0]; if (!file) return;
+        const incluye = DOCS_FIRMADOS.filter(x => document.getElementById(`fir-${x.k}-${id_ot}`).checked).map(x => x.k);
+        const otros = (document.getElementById('fir-otros-' + id_ot).value || '').replace(/[<>]/g, '').trim();
+        if (!incluye.length && !otros) { alert('Marque qué documentos firmados contiene el archivo (o escríbalo en "Otros") antes de subirlo.'); input.value = ''; return; }
+        if (file.size > DRIVE_MAX_MB * 1024 * 1024) { alert(`El archivo supera ${DRIVE_MAX_MB} MB.`); input.value = ''; return; }
+        avisoSync('Subiendo a Drive...');
+        try {
+            const fd = new FormData(); fd.append('id_ot', id_ot); fd.append('slot', 'firmado'); fd.append('file', file);
+            const res = await driveFetch(fd, false);
+            if (!driveVersionOk(res)) { alert(DRIVE_MSG_VER); return; }
+            if (!res.ok) { alert('No se pudo subir: ' + await driveError(res)); return; }
+            const j = await res.json(); if (!j.file_id) { alert('Drive no devolvió el identificador del archivo.'); return; }
+            editarObraToma(id_ot, o => { (o.documentos_firmados = o.documentos_firmados || []).push({ id: nuevoIdToma('F'), file_id: j.file_id, nombre: file.name.replace(/[<>]/g, ''), fecha: ahoraPlan(), usuario: currentUser.email, incluye, otros }); });
+        } catch (e) { alert('No se pudo subir: ' + e.message); }
+        finally { input.value = ''; }
+    }
+    function quitarFirmado(id_ot, did) {
+        const o = mapDatasetToObras()[id_ot], d = o && (o.documentos_firmados || []).find(x => x.id === did); if (!d) return;
+        if (d.usuario !== currentUser.email && tipoUsuarioPersonal() !== 'ALL') { alert('Solo quien lo subió, un supervisor o un administrador pueden quitarlo.'); return; }
+        if (!confirm('¿Quitar este documento firmado de la ficha? El archivo seguirá en Drive.')) return;
+        editarObraToma(id_ot, ob => { ob.documentos_firmados = (ob.documentos_firmados || []).filter(x => x.id !== did); });
     }
 
     window.onload = function() {
