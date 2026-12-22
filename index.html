@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.38.0</title>
+    <title>RMC Field Service - v3.40.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.38.0</span>
+        <span class="version-badge">Version del Software: v3.40.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1917,13 +1917,18 @@
             <div class="flex-forms">
                 <input type="hidden" id="edit-delegacion-index" value="">
                 <div class="form-group"><label>ID Delegacion</label><input type="text" id="delegacion-id" placeholder="Ej: DEL-001"></div>
-                <div class="form-group"><label>Nombre Delegacion</label><input type="text" id="delegacion-nombre" placeholder="Ej: Delegacion Madrid Norte"></div>
+                <div class="form-group"><label>Nombre Delegacion</label><input type="text" id="delegacion-nombre" placeholder="Ej: Tarragona"></div>
+                <div class="form-group"><label>Direccion</label><input type="text" id="delegacion-direccion" placeholder="Calle y numero"></div>
+                <div class="form-group"><label>Codigo Postal</label><input type="text" id="delegacion-cp" placeholder="Ej: 43001"></div>
+                <div class="form-group"><label>Poblacion</label><input type="text" id="delegacion-poblacion" placeholder="Ej: Tarragona"></div>
+                <div class="form-group"><label>Telefono de contacto</label><input type="text" id="delegacion-telefono" placeholder="Ej: 977 000 000"></div>
+                <div class="form-group"><label>Observaciones</label><input type="text" id="delegacion-observaciones" placeholder="Ej: Horario de recepcion, muelle de carga..."></div>
                 <button id="btn-delegacion-guardar" onclick="guardarDelegacion()">Anadir Delegacion</button>
                 <button id="btn-delegacion-cancelar" class="secondary-btn" onclick="limpiarFormDelegacion()" style="display:none;">Cancelar</button>
             </div>
             <div class="report-table-wrapper">
                 <table class="report-table" style="margin-top:20px;">
-                    <thead><tr><th>ID</th><th>Delegacion</th><th>Acciones</th></tr></thead>
+                    <thead><tr><th>ID</th><th>Delegacion</th><th>Direccion</th><th>C.P.</th><th>Poblacion</th><th>Telefono</th><th>Observaciones</th><th>Acciones</th></tr></thead>
                     <tbody id="delegaciones-body"></tbody>
                 </table>
             </div>
@@ -3588,7 +3593,8 @@
         body.innerHTML = delegaciones.map((d, i) => `
             <tr>
                 <td><b>${d.id}</b></td>
-                <td>${d.nombre}</td>
+                <td>${escH(d.nombre)}</td>
+                <td>${escH(d.direccion) || '-'}</td><td>${escH(d.codigo_postal) || '-'}</td><td>${escH(d.poblacion) || '-'}</td><td>${escH(d.telefono) || '-'}</td><td>${escH(d.observaciones) || '-'}</td>
                 <td>
                     <button class="warning-btn" onclick="cargarFormDelegacion(${i})">Editar</button>
                     <button class="danger-btn" onclick="eliminarDelegacion(${i})">Eliminar</button>
@@ -3606,6 +3612,8 @@
 
         const id = idIn.value.trim();
         const nombre = nombreIn.value.trim();
+        const gv = x => document.getElementById('delegacion-' + x).value.replace(/[<>]/g, '').trim();
+        const datos = { id, nombre, direccion: gv('direccion'), codigo_postal: gv('cp'), poblacion: gv('poblacion'), telefono: gv('telefono'), observaciones: gv('observaciones') };
 
         if (!id || !nombre) {
             alert("ID y Nombre son obligatorios");
@@ -3613,13 +3621,13 @@
         }
 
         if (indexIn.value !== "") {
-            delegaciones[parseInt(indexIn.value)] = { id, nombre };
+            delegaciones[parseInt(indexIn.value)] = datos;
         } else {
             if (delegaciones.find(d => d.id === id)) {
                 alert("Ya existe una delegacion con ese ID");
                 return;
             }
-            delegaciones.push({ id, nombre });
+            delegaciones.push(datos);
         }
 
         guardarDatosEnLocalStorage();
@@ -3631,6 +3639,8 @@
         document.getElementById('edit-delegacion-index').value = idx;
         document.getElementById('delegacion-id').value = delegaciones[idx].id;
         document.getElementById('delegacion-nombre').value = delegaciones[idx].nombre;
+        const sv = (x, v) => { document.getElementById('delegacion-' + x).value = v || ''; };
+        sv('direccion', delegaciones[idx].direccion); sv('cp', delegaciones[idx].codigo_postal); sv('poblacion', delegaciones[idx].poblacion); sv('telefono', delegaciones[idx].telefono); sv('observaciones', delegaciones[idx].observaciones);
         document.getElementById('btn-delegacion-guardar').innerText = "Guardar Cambios";
         document.getElementById('btn-delegacion-cancelar').style.display = "inline-block";
     }
@@ -3639,6 +3649,7 @@
         document.getElementById('edit-delegacion-index').value = "";
         document.getElementById('delegacion-id').value = "";
         document.getElementById('delegacion-nombre').value = "";
+        ['direccion', 'cp', 'poblacion', 'telefono', 'observaciones'].forEach(x => { document.getElementById('delegacion-' + x).value = ''; });
         document.getElementById('btn-delegacion-guardar').innerText = "Anadir Delegacion";
         document.getElementById('btn-delegacion-cancelar').style.display = "none";
     }
@@ -7438,7 +7449,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.38.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.40.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -8647,11 +8658,23 @@
     // v3.37 - PLANTILLAS DE CORREO con formato (editor en Datos Maestros) y entrega como borrador .eml (Outlook)
     // Las plantillas se guardan en maestros.plantillas = { id: { asunto, html } } (viajan en la copia JSON).
     // =====================================================================
-    const CAMPOS_COMUNES = { OT: 'Número de OT', EQUIPO: 'Número de equipo', DIRECCION: 'Dirección', ENLACE_APP: 'Enlace a la aplicación' };
+    const CAMPOS_COMUNES = { OT: 'Número de OT', EQUIPO: 'Número de equipo', DIRECCION: 'Dirección de la obra', ENLACE_APP: 'Enlace a la aplicación',
+        DELEGACION: 'Delegación de la OT (ej. DELEGACIÓN TARRAGONA)', DIRECCION_DELEGACION: 'Dirección completa de la delegación', TELEFONO_DELEGACION: 'Teléfono de la delegación', OBSERVACIONES_DELEGACION: 'Observaciones de la delegación', BLOQUE_ENTREGA: 'Lugar de entrega (delegación, dirección y observaciones)' };
+    // Datos de la delegacion a la que pertenece la OT (lugar donde se entrega el material)
+    function datosDelegacion(obra) {
+        const d = (delegaciones || []).find(x => x.id === obra.delegacion); if (!d) return null;
+        const nombre = /^delegaci/i.test(d.nombre) ? d.nombre.toUpperCase() : 'DELEGACIÓN ' + String(d.nombre).toUpperCase();
+        const direccion = [d.direccion, [d.codigo_postal, d.poblacion].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+        return { nombre, direccion, telefono: d.telefono || '', observaciones: d.observaciones || '' };
+    }
+    function bloqueEntregaDelegacion(obra) {
+        const d = datosDelegacion(obra); if (!d) return [];
+        return ['LUGAR DE ENTREGA DEL MATERIAL', d.nombre, ...(d.direccion ? ['Dirección: ' + d.direccion] : []), ...(d.telefono ? ['Teléfono: ' + d.telefono] : []), ...(d.observaciones ? ['Observaciones: ' + d.observaciones] : [])];
+    }
     const PLANTILLAS_DEF = {
         pedido_proveedor: { nombre: '4 · Pedido al proveedor', campos: { PROVEEDOR: 'Proveedor', FECHA_PEDIDO: 'Fecha y hora del pedido', BLOQUE_MATERIALES: 'Lista de materiales', BLOQUE_FOTOS: 'Enlaces de fotos (solo si hay)' },
             asunto: 'PEDIDO · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}} · {{PROVEEDOR}} · {{FECHA_PEDIDO}}',
-            texto: 'Buenos días,\n\nNecesitamos realizar un pedido para la siguiente obra:\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n\nMATERIALES\n{{BLOQUE_MATERIALES}}\n\n{{BLOQUE_FOTOS}}\n\nLes agradeceremos que nos confirmen la recepción del pedido y el plazo de entrega.\n\nUn saludo,\nRMC Field Service' },
+            texto: 'Buenos días,\n\nNecesitamos realizar un pedido para la siguiente obra:\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n\nMATERIALES\n{{BLOQUE_MATERIALES}}\n\n{{BLOQUE_FOTOS}}\n\n{{BLOQUE_ENTREGA}}\n\nLes agradeceremos que nos confirmen la recepción del pedido y el plazo de entrega.\n\nUn saludo,\nRMC Field Service' },
         reclamo_pedido: { nombre: '5 · Reclamar pedido al proveedor', campos: { PROVEEDOR: 'Proveedor', FECHA_PEDIDO: 'Fecha y hora del pedido', BLOQUE_PENDIENTE: 'Artículos pendientes', BLOQUE_RECIBIDO: 'Artículos recibidos' },
             asunto: 'RECLAMACIÓN · PEDIDO PENDIENTE · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}} · {{PROVEEDOR}} · {{FECHA_PEDIDO}}',
             texto: 'Buenos días,\n\nLes escribimos para consultar el estado del pedido realizado el {{FECHA_PEDIDO}}, correspondiente a la siguiente obra:\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n\nPENDIENTE DE RECIBIR\n{{BLOQUE_PENDIENTE}}\n\nYA RECIBIDO\n{{BLOQUE_RECIBIDO}}\n\nLes agradeceremos que agilicen la entrega de lo pendiente y nos confirmen la fecha prevista.\n\nUn saludo,\nRMC Field Service' },
@@ -8716,7 +8739,8 @@
         document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
         avisoSync('Borrador descargado: ábralo con Outlook para revisarlo y enviarlo.');
     }
-    const comunes = (obra, extra) => Object.assign({ OT: obra.id_ot, EQUIPO: obra.numero_equipo || obra.equipo || 'Sin número', DIRECCION: obra.direccion, ENLACE_APP: window.location.origin + window.location.pathname }, extra);
+    const comunes = (obra, extra) => { const dl = datosDelegacion(obra) || {}; return Object.assign({ OT: obra.id_ot, EQUIPO: obra.numero_equipo || obra.equipo || 'Sin número', DIRECCION: obra.direccion, ENLACE_APP: window.location.origin + window.location.pathname,
+        DELEGACION: dl.nombre || '', DIRECCION_DELEGACION: dl.direccion || '', TELEFONO_DELEGACION: dl.telefono || '', OBSERVACIONES_DELEGACION: dl.observaciones || '', BLOQUE_ENTREGA: bloqueEntregaDelegacion(obra) }, extra); };
     // ---- Constructores (usan las plantillas) ----
     function construirMailPedidoProveedor(obra, ped, nombreProv, fechaCorreo, esIng) {
         normalizarLineasToma(obra);
@@ -8782,7 +8806,7 @@
     }
     function restaurarPlantilla() { if (!confirm('¿Restaurar la plantilla original?')) return; if (maestros.plantillas) delete maestros.plantillas[_plantillaSel]; guardarDatosEnLocalStorage(); renderPlantillasTab(); }
     function previsualizarPlantilla() {
-        const d = PLANTILLAS_DEF[_plantillaSel], ej = Object.assign(comunes({ id_ot: '123456789', numero_equipo: 'EQ-77', direccion: 'Calle Mayor 1, Barcelona' }, {}), { PROVEEDOR: 'Elevadores S.A.', FECHA_PEDIDO: '2026-12-10 09:15', NOMBRE: 'Antonio', ORIGEN: 'OCA (2ª inspección)', FECHA_LIMITE: 'Fecha límite: 20/01/2027 (35 días)', FECHA_SOLICITUD: '7/12/2026', QUE_RELLENAR: 'los artículos vendidos y sus materiales', BLOQUE_MATERIALES: ['- 3 x Plafón LED', '- 10 x Cable'], BLOQUE_FOTOS: ['FOTOS DE LOS MATERIALES (Drive)', '- Plafón LED - foto 1: https://drive.google.com/...'], BLOQUE_PENDIENTE: ['- 3 x Plafón LED'], BLOQUE_RECIBIDO: ['- 10 x Cable'], BLOQUE_DOCUMENTOS: ['PARA CONSULTAR (Drive)', '- Ficha técnica: https://drive.google.com/...'] });
+        const d = PLANTILLAS_DEF[_plantillaSel], ej = Object.assign(comunes({ id_ot: '123456789', numero_equipo: 'EQ-77', direccion: 'Calle Mayor 1, Barcelona' }, {}), { PROVEEDOR: 'Elevadores S.A.', FECHA_PEDIDO: '2026-12-10 09:15', NOMBRE: 'Antonio', ORIGEN: 'OCA (2ª inspección)', FECHA_LIMITE: 'Fecha límite: 20/01/2027 (35 días)', FECHA_SOLICITUD: '7/12/2026', QUE_RELLENAR: 'los artículos vendidos y sus materiales', BLOQUE_MATERIALES: ['- 3 x Plafón LED', '- 10 x Cable'], BLOQUE_FOTOS: ['FOTOS DE LOS MATERIALES (Drive)', '- Plafón LED - foto 1: https://drive.google.com/...'], BLOQUE_ENTREGA: ['LUGAR DE ENTREGA DEL MATERIAL', 'DELEGACIÓN TARRAGONA', 'Dirección: Calle Ejemplo 1, 43001 Tarragona', 'Teléfono: 977 000 000', 'Observaciones: Recepción de 8 a 14 h'], BLOQUE_PENDIENTE: ['- 3 x Plafón LED'], BLOQUE_RECIBIDO: ['- 10 x Cable'], BLOQUE_DOCUMENTOS: ['PARA CONSULTAR (Drive)', '- Ficha técnica: https://drive.google.com/...'] });
         const t = { asunto: document.getElementById('plt-asunto').value, html: limpiarHtml(document.getElementById('plt-editor').innerHTML) };
         const guardada = (maestros.plantillas || {})[_plantillaSel]; (maestros.plantillas = maestros.plantillas || {})[_plantillaSel] = t;
         const r = renderPlantilla(_plantillaSel, ej);
