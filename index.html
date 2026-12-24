@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.40.0</title>
+    <title>RMC Field Service - v3.41.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.40.0</span>
+        <span class="version-badge">Version del Software: v3.41.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1680,7 +1680,7 @@
         <div id="filtro-obras-materiales-container"></div>
     </div>
     <div class="report-table-wrapper">
-        <table class="report-table"><thead><tr><th>OT / Obra</th><th>Detalles del Pedido</th><th>Material Solicitado</th><th>Accion</th></tr></thead><tbody id="reporte-materiales-body"></tbody></table>
+        <table class="report-table"><thead><tr><th style="cursor:pointer;" onclick="ordenarReporte('id_ot')" id="rep-th-id_ot">OT / Obra</th><th style="cursor:pointer;" onclick="ordenarReporte('fecha_pedido')" id="rep-th-fecha_pedido">Detalles del Pedido</th><th style="cursor:pointer;" onclick="ordenarReporte('nombre_articulo')" id="rep-th-nombre_articulo">Material Solicitado</th><th style="cursor:pointer;" onclick="ordenarReporte('fecha_estimada')" id="rep-th-fecha_estimada">Fecha estimada recepcion</th><th style="cursor:pointer;" onclick="ordenarReporte('observaciones')" id="rep-th-observaciones">Observaciones</th><th>Accion</th></tr></thead><tbody id="reporte-materiales-body"></tbody></table>
     </div>
 </div>
 
@@ -5475,6 +5475,17 @@
         }
     }
 
+    let _repSort = { campo: '', dir: 1 };
+    function ordenarReporte(campo) {
+        _repSort = (_repSort.campo === campo) ? { campo, dir: -_repSort.dir } : { campo, dir: 1 };
+        ['id_ot', 'fecha_pedido', 'nombre_articulo', 'fecha_estimada', 'observaciones'].forEach(k => { const th = document.getElementById('rep-th-' + k); if (th) th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (k === campo ? (_repSort.dir === 1 ? ' ▲' : ' ▼') : ''); });
+        renderReporteMateriales();
+    }
+    function guardarDatoReporte(id_ot, id_ped, id_art, campo, v) {
+        if (!userCanEdit('materiales')) { alert('No tiene permiso para modificar los materiales.'); renderReporteMateriales(); return; }
+        editarObraToma(id_ot, o => { const p = (o.pedidos || []).find(x => x.id_pedido === id_ped), a = p && (p.articulos || []).find(x => String(x.id) === String(id_art)); if (a) a[campo] = String(v).replace(/[<>]/g, '').trim(); });
+        renderReporteMateriales();
+    }
     function renderReporteMateriales() {
         const body = document.getElementById('reporte-materiales-body');
         const modoAgrupa = document.getElementById('reporte-agrupacion').value;
@@ -5511,7 +5522,9 @@
                                 email_proveedor: p.email_proveedor,
                                 id_articulo: a.id,
                                 nombre_articulo: a.nombre,
-                                estado_articulo: a.estado
+                                estado_articulo: a.estado,
+                                fecha_estimada: a.fecha_estimada || '',
+                                observaciones: a.observaciones || ''
                             });
                         });
                     }
@@ -5520,17 +5533,23 @@
         });
 
         if (itemsLinea.length === 0) {
-            body.innerHTML = `<tr><td colspan="4" style="text-align:center; font-style:italic; color:var(--text-muted);">No se registran materiales que coincidan con los criterios de filtrado.</td></tr>`;
+            body.innerHTML = `<tr><td colspan="6" style="text-align:center; font-style:italic; color:var(--text-muted);">No se registran materiales que coincidan con los criterios de filtrado.</td></tr>`;
             return;
         }
 
+        if (_repSort.campo) { // orden por la columna elegida (anula la agrupacion)
+            const c = _repSort.campo, d = _repSort.dir;
+            itemsLinea.sort((x, y) => { const vx = String(x[c] || ''), vy = String(y[c] || ''); if (!vx && vy) return 1; if (vx && !vy) return -1; return d * vx.localeCompare(vy, 'es', { numeric: true }); });
+            itemsLinea.forEach(item => inyectarFilaReporte(body, item));
+            return;
+        }
         if(modoAgrupa === 'ot') {
             itemsLinea.sort((a,b) => a.id_ot.localeCompare(b.id_ot));
             let currentOt = null;
             itemsLinea.forEach(item => {
                 if(item.id_ot !== currentOt) {
                     currentOt = item.id_ot;
-                    body.innerHTML += `<tr class="group-header-row"><td colspan="4">ORDEN DE TRABAJO: ${currentOt} - ${item.direccion}</td></tr>`;
+                    body.innerHTML += `<tr class="group-header-row"><td colspan="6">ORDEN DE TRABAJO: ${currentOt} - ${item.direccion}</td></tr>`;
                 }
                 inyectarFilaReporte(body, item);
             });
@@ -5541,7 +5560,7 @@
                 let fCorta = item.fecha_pedido.split(' ')[0];
                 if(fCorta !== currentFecha) {
                     currentFecha = fCorta;
-                    body.innerHTML += `<tr class="group-header-row"><td colspan="4">PEDIDOS REALIZADOS EL: ${currentFecha}</td></tr>`;
+                    body.innerHTML += `<tr class="group-header-row"><td colspan="6">PEDIDOS REALIZADOS EL: ${currentFecha}</td></tr>`;
                 }
                 inyectarFilaReporte(body, item);
             });
@@ -5551,7 +5570,7 @@
             itemsLinea.forEach(item => {
                 if(item.email_proveedor !== currentProv) {
                     currentProv = item.email_proveedor;
-                    body.innerHTML += `<tr class="group-header-row"><td colspan="4">PROVEEDOR RELACIONAL: ${currentProv}</td></tr>`;
+                    body.innerHTML += `<tr class="group-header-row"><td colspan="6">PROVEEDOR RELACIONAL: ${currentProv}</td></tr>`;
                 }
                 inyectarFilaReporte(body, item);
             });
@@ -5573,6 +5592,8 @@
                         ${item.estado_articulo}
                     </span>
                  </td>
+                <td><input type="date" value="${escH(item.fecha_estimada)}" onchange="guardarDatoReporte('${item.id_ot}','${escH(item.id_pedido)}','${item.id_articulo}','fecha_estimada',this.value)" style="padding:3px; font-size:0.75rem;"></td>
+                <td><input type="text" value="${escH(item.observaciones)}" placeholder="Observaciones..." onchange="guardarDatoReporte('${item.id_ot}','${escH(item.id_pedido)}','${item.id_articulo}','observaciones',this.value)" style="padding:3px; font-size:0.75rem; width:170px;"></td>
                 <td>
                     <button class="email-btn" onclick="reclamarPedido('${item.id_ot}', '${item.id_pedido}')">Reclamar Completo</button>
                     <button class="secondary-btn" onclick="cambiarEstadoArticuloDirecto('${item.id_ot}', '${item.id_pedido}', '${item.id_articulo}')">CAMBIAR ESTADO</button>
@@ -6598,6 +6619,10 @@
                 refrescarTrasCambioFicha(obra);
                 return;
             }
+            if (art.estado !== 'RECIBIDO') {
+                if (!confirm(`El material "${art.nombre}" NO figura como RECIBIDO.\n\nAceptar: marcarlo como RECIBIDO y como RETIRADO.\nCancelar: no marcar nada.`)) { refrescarTrasCambioFicha(obra); return; }
+                art.estado = 'RECIBIDO';
+            }
             art.llevado_fecha = ahoraFechaHora();
         } else {
             art.llevado_fecha = "";
@@ -6621,6 +6646,14 @@
             alert("La OT debe tener un tecnico propio o un autonomo asignado para registrar la retirada del material.");
             refrescarTrasCambioFicha(obra);
             return;
+        }
+        if (checked) {
+            const noRec = [];
+            (obra.pedidos || []).forEach(p => (p.articulos || []).forEach(a => { if (!a.llevado_fecha && a.estado !== 'RECIBIDO') noRec.push(a.nombre); }));
+            if (noRec.length) {
+                if (!confirm(`${noRec.length} material(es) NO figuran como RECIBIDOS:\n- ${noRec.slice(0, 6).join('\n- ')}${noRec.length > 6 ? '\n...' : ''}\n\nAceptar: marcarlos como RECIBIDOS y como RETIRADOS.\nCancelar: no marcar nada.`)) { refrescarTrasCambioFicha(obra); return; }
+                (obra.pedidos || []).forEach(p => (p.articulos || []).forEach(a => { if (!a.llevado_fecha && a.estado !== 'RECIBIDO') a.estado = 'RECIBIDO'; }));
+            }
         }
         const ahora = ahoraFechaHora();
         (obra.pedidos || []).forEach(p => (p.articulos || []).forEach(a => {
@@ -7124,6 +7157,7 @@
                     nombre: row.nombre_articulo || "",
                     estado: row.estado_articulo || "PENDIENTE",
                     llevado_fecha: row.llevado_fecha_articulo || "",
+                    observaciones: row.obs_articulo || "", fecha_estimada: row.fecha_estimada_articulo || "",
                     material_id: row.material_id || ""
                 });
             }
@@ -7289,6 +7323,7 @@
                             estado_articulo: art.estado,
                             fecha_lanzado_pedido: p.lanzado_fecha || "",
                             llevado_fecha_articulo: art.llevado_fecha || "",
+                            obs_articulo: art.observaciones || "", fecha_estimada_articulo: art.fecha_estimada || "",
                             material_id: art.material_id || "",
                             pedidos: obra.pedidos
                         });
@@ -7449,7 +7484,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.40.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.41.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
