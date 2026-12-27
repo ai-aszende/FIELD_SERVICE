@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.41.0</title>
+    <title>RMC Field Service - v3.42.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.41.0</span>
+        <span class="version-badge">Version del Software: v3.42.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1503,6 +1503,7 @@
     <button class="tab-btn" id="tab-btn-segunda-inspeccion" onclick="switchTab('segunda-inspeccion')" style="background:#c0392b; color:white; border-color:#c0392b;">2da Insp. Proxima</button>
     <button class="tab-btn" id="tab-btn-materiales" onclick="switchTab('materiales')" style="background:#8e44ad; color:white; border-color:#7d3c98;">Materiales Pendientes</button>
     <button class="tab-btn" id="tab-btn-entregas" onclick="switchTab('entregas')" style="background:#16a085; color:white; border-color:#138d75;">OTs PARA ENTREGAR</button>
+    <button class="tab-btn" id="tab-btn-docs-entregados" onclick="switchTab('docs-entregados')" style="background:#8e44ad; color:white; border-color:#7d3c98;">DOCUMENTACIÓN RECIÉN ENTREGADA</button>
     <button class="tab-btn" id="tab-btn-entregados" onclick="switchTab('entregados')" style="background:#d35400; color:white; border-color:#ba4a00;">MATERIAL ENTREGADO (sin finalizar)</button>
     <button class="tab-btn" id="tab-btn-autocroles" onclick="switchTab('autocroles')" style="background:#2980b9; color:white; border-color:#2471a3;">Autocontroles Incompletos</button>
     <button class="tab-btn" id="tab-btn-notificaciones-inicio" onclick="switchTab('notificaciones-inicio')" style="background:#27ae60; color:white; border-color:#219150;">Notificaciones Inicio</button>
@@ -1879,12 +1880,13 @@
                 <input type="hidden" id="edit-ingenieria-index" value="">
                 <div class="form-group"><label>Nombre</label><input type="text" id="master-ingenieria-nombre" placeholder="Ej: Ana Perez"></div>
                 <div class="form-group"><label>Email</label><input type="email" id="master-ingenieria-email" placeholder="ingenieria@empresa.com"></div>
+                <div class="form-group"><label><input type="checkbox" id="master-ingenieria-recibe"> Recepción documentación de técnicos</label></div>
                 <button id="btn-ingenieria-guardar" onclick="guardarIngenieria()">Anadir Miembro</button>
                 <button id="btn-ingenieria-cancelar" class="secondary-btn" onclick="limpiarFormIngenieria()" style="display:none;">Cancelar</button>
             </div>
             <div class="report-table-wrapper">
                 <table class="report-table" style="margin-top:20px;">
-                    <thead><tr><th>Nombre</th><th>Email</th><th>Acciones</th></tr></thead>
+                    <thead><tr><th>Nombre</th><th>Email</th><th>Recibe documentación</th><th>Acciones</th></tr></thead>
                     <tbody id="master-ingenieria-body"></tbody>
                 </table>
             </div>
@@ -1990,6 +1992,9 @@
                 <div class="permissions-matrix-cell label">Eliminar fichas (OT)</div>
                 <div class="permissions-matrix-cell"></div>
                 <div class="permissions-matrix-cell"><input type="checkbox" id="perm-eliminar-fichas"></div>
+                <div class="permissions-matrix-cell label">Modificar importes</div>
+                <div class="permissions-matrix-cell"></div>
+                <div class="permissions-matrix-cell"><input type="checkbox" id="perm-modificar-importes"></div>
             </div>
 
             <div class="report-table-wrapper">
@@ -2382,7 +2387,7 @@
         if (p.kanban && !p.kanban.ver) document.getElementById('tab-btn-kanban').classList.add('hidden-tab');
         if (p.calendario && !p.calendario.ver) { document.getElementById('tab-btn-calendario').classList.add('hidden-tab'); document.getElementById('tab-btn-lista-ots').classList.add('hidden-tab'); }
         if (p.materiales && !p.materiales.ver) document.getElementById('tab-btn-materiales').classList.add('hidden-tab');
-        if (p.entregas && !p.entregas.ver) { document.getElementById('tab-btn-entregas').classList.add('hidden-tab'); document.getElementById('tab-btn-entregados').classList.add('hidden-tab'); }
+        if (p.entregas && !p.entregas.ver) { document.getElementById('tab-btn-entregas').classList.add('hidden-tab'); document.getElementById('tab-btn-docs-entregados').classList.add('hidden-tab'); document.getElementById('tab-btn-entregados').classList.add('hidden-tab'); }
         if (p.autocontroles && !p.autocontroles.ver) document.getElementById('tab-btn-autocroles').classList.add('hidden-tab');
         if (p.maestras && !p.maestras.ver) document.getElementById('tab-btn-maestras').classList.add('hidden-tab');
     }
@@ -2801,6 +2806,8 @@
             renderTomasPendientes();
         } else if(tabName === 'notificaciones-inicio') {
             renderNotificacionesInicio();
+        } else if(tabName === 'docs-entregados') {
+            renderDocsEntregados();
         } else if(tabName === 'maestras') {
             switchSubTab('maestros-personal');
         }
@@ -3474,6 +3481,7 @@
             <tr>
                 <td><b>${p.nombre}</b></td>
                 <td>${p.email}</td>
+                <td>${p.recibe_documentacion ? 'Sí' : '-'}</td>
                 <td>
                     <button class="warning-btn" onclick="cargarFormIngenieria(${i})">Editar</button>
                     <button class="danger-btn" onclick="eliminarIngenieria(${i})">Eliminar</button>
@@ -3487,8 +3495,8 @@
         const idx = document.getElementById('edit-ingenieria-index').value;
         if(!nombre || !email) { alert("Nombre y Email son campos obligatorios"); return; }
         if(!maestros.ingenieria) maestros.ingenieria = [];
-        if(idx !== "") maestros.ingenieria[parseInt(idx)] = { nombre, email };
-        else maestros.ingenieria.push({ nombre, email });
+        if(idx !== "") maestros.ingenieria[parseInt(idx)] = { nombre, email, recibe_documentacion: document.getElementById('master-ingenieria-recibe').checked };
+        else maestros.ingenieria.push({ nombre, email, recibe_documentacion: document.getElementById('master-ingenieria-recibe').checked });
         guardarDatosEnLocalStorage();
         limpiarFormIngenieria();
         renderIngenieriaTab();
@@ -3499,6 +3507,7 @@
         document.getElementById('edit-ingenieria-index').value = i;
         document.getElementById('master-ingenieria-nombre').value = p.nombre;
         document.getElementById('master-ingenieria-email').value = p.email;
+        document.getElementById('master-ingenieria-recibe').checked = !!p.recibe_documentacion;
         document.getElementById('btn-ingenieria-guardar').innerText = "Guardar Cambios";
         document.getElementById('btn-ingenieria-cancelar').style.display = "inline-block";
     }
@@ -3506,6 +3515,7 @@
         document.getElementById('edit-ingenieria-index').value = "";
         document.getElementById('master-ingenieria-nombre').value = "";
         document.getElementById('master-ingenieria-email').value = "";
+        document.getElementById('master-ingenieria-recibe').checked = false;
         document.getElementById('btn-ingenieria-guardar').innerText = "Anadir Miembro";
         document.getElementById('btn-ingenieria-cancelar').style.display = "none";
     }
@@ -3760,7 +3770,8 @@
             entregas: { ver: document.getElementById('perm-entregas-ver').checked, editar: document.getElementById('perm-entregas-editar').checked },
             autocontroles: { ver: document.getElementById('perm-autocontroles-ver').checked, editar: document.getElementById('perm-autocontroles-editar').checked },
             maestras: { ver: document.getElementById('perm-maestras-ver').checked, editar: document.getElementById('perm-maestras-editar').checked },
-            eliminar_fichas: document.getElementById('perm-eliminar-fichas').checked
+            eliminar_fichas: document.getElementById('perm-eliminar-fichas').checked,
+            modificar_importes: document.getElementById('perm-modificar-importes').checked
         };
 
         if (USE_SUPABASE) {
@@ -3831,6 +3842,7 @@
         document.getElementById('perm-maestras-ver').checked = p.maestras ? p.maestras.ver : true;
         document.getElementById('perm-maestras-editar').checked = p.maestras ? p.maestras.editar : true;
         document.getElementById('perm-eliminar-fichas').checked = p.eliminar_fichas === true;
+        document.getElementById('perm-modificar-importes').checked = p.modificar_importes === true;
 
         document.getElementById('btn-usuario-guardar').innerText = "Guardar Cambios";
         document.getElementById('btn-usuario-cancelar').style.display = "inline-block";
@@ -3851,6 +3863,7 @@
          'perm-materiales-ver','perm-materiales-editar','perm-entregas-ver','perm-entregas-editar','perm-autocontroles-ver','perm-autocontroles-editar',
          'perm-maestras-ver','perm-maestras-editar'].forEach(id => document.getElementById(id).checked = true);
         document.getElementById('perm-eliminar-fichas').checked = false;
+        document.getElementById('perm-modificar-importes').checked = false;
 
         document.getElementById('btn-usuario-guardar').innerText = "Anadir Usuario";
         document.getElementById('btn-usuario-cancelar').style.display = "none";
@@ -4517,6 +4530,8 @@
         // Si el cambio afecta a vistas globales, refrescar
         if (campo === 'toma_datos_realizada') {
             if (document.getElementById('tab-tomas-pendientes').classList.contains('active')) renderTomasPendientes();
+            if (document.getElementById('tab-docs-entregados').classList.contains('active')) renderDocsEntregados();
+            actualizarInsigniaDocs();
             renderKanban();
             renderCalendario();
             if (resAvance && resAvance.moved) refrescarTrasCambioFicha(obra);
@@ -6379,6 +6394,7 @@
         const e = ECO[o.id_ot] || {}, A = e.AUTONOMO, T = e.TECNICO, g = (x, id) => (x && x.tv && x.tv[id] != null ? x.tv[id] : undefined);
         (o.trabajos_valorados || []).forEach(tv => {
             tv.importe_autonomo = g(A, tv.id); tv.importe_tecnico = g(T, tv.id);
+            tv.modo_importe = (((o.tipo_personal === 'AUTONOMO' ? A : T) || A || T || {}).modo || {})[tv.id] || '';
             const v = o.tipo_personal === 'AUTONOMO' ? tv.importe_autonomo : o.tipo_personal === 'TECNICO' ? tv.importe_tecnico : undefined;
             tv.importe = v === undefined ? 0 : v;
         });
@@ -6398,6 +6414,7 @@
         const ca = ((maestros.autonomos || []).find(a => a.nombre === obra.id_autonomo) || {}).coste_hora || 0;
         const ct = ((maestros.tecnicos || []).find(t => t.nombre === obra.id_tecnico) || {}).coste_hora || 0;
         (obra.trabajos_valorados || []).forEach(tv => {
+            if (tv.modo_importe === 'MANUAL') return; // importe forzado a mano
             if (tv.horas === undefined || tv.horas === null || tv.horas === '') return; // trabajos antiguos: importe manual
             const h = parseFloat(tv.horas) || 0;
             tv.importe_autonomo = Math.round(h * ca * 100) / 100;
@@ -6474,7 +6491,7 @@
                 <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px; font-size:0.75rem;">
                     <label style="font-weight:bold; color:var(--accent);">Horas estimadas
                         <input type="number" id="horas-tv-${id}-${tv.id}" value="${tv.horas ?? ''}" min="0" step="0.5" placeholder="0" ${tu === 'ALL' ? '' : 'disabled'} onchange="guardarHorasTV('${id}', '${tv.id}')" style="padding:4px 6px; width:100%;"></label>
-                    <span></span>
+                    <div style="display:flex; gap:4px; align-items:flex-end; flex-wrap:wrap;">${puedeModificarImportes() ? `<button style="padding:3px 7px; font-size:0.68rem; ${tv.modo_importe === 'MANUAL' ? 'outline:2px solid var(--warn);' : ''}" onclick="importeManualTV('${id}', '${tv.id}')">Importe manual</button><button style="padding:3px 7px; font-size:0.68rem; ${tv.modo_importe === 'MANUAL' ? '' : 'outline:2px solid var(--ok);'}" onclick="importeCalculadoTV('${id}', '${tv.id}')">Importe calculado</button>` : ''}${tv.modo_importe === 'MANUAL' ? '<span style="font-size:0.65rem; color:var(--warn);">(manual)</span>' : ''}</div>
                     ${verAut ? `<div>Importe valorado Autonomos:<br><b>${fmt(tv.importe_autonomo)}</b></div>` : ''}
                     ${verTec ? `<div>Importe valorado Tecnico propio (FH):<br><b>${fmt(tv.importe_tecnico)}</b></div>` : ''}
                 </div>
@@ -7484,7 +7501,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.41.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.42.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -8441,9 +8458,9 @@
         if (comoJson) { h['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
         return fetch(`${SUPABASE_URL}/functions/v1/drive-files`, { method: 'POST', headers: h, body });
     }
-    const DRIVE_FN_VER = '1.4';
+    const DRIVE_FN_VER = '1.5';
     const driveVersionOk = res => res.headers.get('X-RMC-Drive') === DRIVE_FN_VER;
-    const DRIVE_MSG_VER = 'La funcion "drive-files" desplegada en Supabase no es la version 1.4 de RMC. Vuelva a pegar el archivo drive-files/index.ts (ver GUIA_GOOGLE_DRIVE.md, paso 4) y pulse Deploy.';
+    const DRIVE_MSG_VER = 'La funcion "drive-files" desplegada en Supabase no es la version 1.5 de RMC. Vuelva a pegar el archivo drive-files/index.ts (ver GUIA_GOOGLE_DRIVE.md, paso 4) y pulse Deploy.';
     async function driveError(res) {
         try { const j = await res.json(); return j.error || ('Error ' + res.status); } catch (e) { return 'Error ' + res.status + ' (¿esta desplegada la funcion drive-files?)'; }
     }
@@ -8720,6 +8737,9 @@
             asunto: 'RECORDATORIO · TOMA DE DATOS PENDIENTE · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
             texto: 'Buenos días {{NOMBRE}},\n\nTe recordamos que sigue pendiente la toma de datos que te pedimos el {{FECHA_SOLICITUD}}.\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n{{FECHA_LIMITE}}\n\nEntra en la aplicación ({{ENLACE_APP}}), abre la OT en "Toma Datos", completa los materiales necesarios y marca "Toma de datos realizada".\n\nSi ya la has hecho, revisa que esté marcada como realizada. Si hay algún problema, avísanos.\n\nGracias,\nRMC Field Service' }
     };
+    PLANTILLAS_DEF.documentacion_entregada = { nombre: '7 · Documentación recién entregada (a Ingeniería)', campos: { BLOQUE_DOCUMENTOS: 'Lista de documentos firmados con enlace' },
+        asunto: 'DOCUMENTACIÓN FINAL FIRMADA · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
+        texto: 'Buenos días,\n\nSe ha entregado la documentación final firmada de la siguiente obra:\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n\nDOCUMENTACIÓN FIRMADA\n{{BLOQUE_DOCUMENTOS}}\n\nUn saludo,\nRMC Field Service' };
     PLANTILLAS_DEF.pedido_ingenieria = Object.assign({}, PLANTILLAS_DEF.pedido_proveedor, { nombre: '4b · Pedido a Ingeniería (texto provisional: igual que proveedor)' });
     const FUENTES_CORREO = ['Calibri', 'Arial', 'Verdana', 'Times New Roman', 'Georgia', 'Courier New'];
     // texto plano con {{CAMPOS}} -> HTML (las lineas en mayusculas pasan a negrita)
@@ -8899,6 +8919,63 @@
         if (d.usuario !== currentUser.email && tipoUsuarioPersonal() !== 'ALL') { alert('Solo quien lo subió, un supervisor o un administrador pueden quitarlo.'); return; }
         if (!confirm('¿Quitar este documento firmado de la ficha? El archivo seguirá en Drive.')) return;
         editarObraToma(id_ot, ob => { ob.documentos_firmados = (ob.documentos_firmados || []).filter(x => x.id !== did); });
+    }
+
+    // ---------- v3.42 Importe manual / calculado (permiso "Modificar importes") ----------
+    function puedeModificarImportes() { return !!currentUser && (currentUser.perfil === 'ADMIN' || (currentUser.permisos && currentUser.permisos.modificar_importes === true)); }
+    function tvDe(id_ot) { const o = mapDatasetToObras()[id_ot]; return o; }
+    function importeManualTV(id_ot, tvId) {
+        if (!puedeModificarImportes()) { alert('No tiene permiso para modificar importes.'); return; }
+        const obra = tvDe(id_ot), tv = obra && (obra.trabajos_valorados || []).find(x => x.id === tvId); if (!tv) return;
+        const t = prompt('Importe manual (EUR) para este trabajo:', tv.importe || ''); if (t === null) return;
+        let x = String(t).replace(/\s/g, ''); if (x.includes(',')) x = x.replace(/\./g, '').replace(',', '.');
+        const n = parseFloat(x); if (isNaN(n) || n < 0) { alert('Importe no valido.'); return; }
+        tv.importe = Math.round(n * 100) / 100; tv.modo_importe = 'MANUAL'; guardarYRefrescarObra(obra);
+    }
+    function importeCalculadoTV(id_ot, tvId) {
+        if (!puedeModificarImportes()) { alert('No tiene permiso para modificar importes.'); return; }
+        const obra = tvDe(id_ot), tv = obra && (obra.trabajos_valorados || []).find(x => x.id === tvId); if (!tv) return;
+        if (!confirm('El importe pasara a calcularse con las horas estimadas y el coste hora. ¿Continuar?')) return;
+        tv.modo_importe = 'CALCULADO'; guardarYRefrescarObra(obra);
+    }
+    // ---------- v3.42 Documentacion recien entregada (documentos finales firmados pendientes de enviar a Ingenieria) ----------
+    (function () { const e = document.getElementById('tab-entregas'); if (e && !document.getElementById('tab-docs-entregados')) { const d = document.createElement('div'); d.id = 'tab-docs-entregados'; d.className = 'tab-content'; e.insertAdjacentElement('afterend', d); } })();
+    function docsFirmadosPendientes(obra) { return (obra.documentos_firmados || []).filter(d => !d.enviado); }
+    function destinatariosDocumentacion() { return (maestros.ingenieria || []).filter(m => m.recibe_documentacion && m.email); }
+    function actualizarInsigniaDocs() {
+        const b = document.getElementById('tab-btn-docs-entregados'); if (!b || !currentUser) return;
+        const n = filtrarPorPermisos(Object.values(mapDatasetToObras())).filter(o => docsFirmadosPendientes(o).length).length;
+        b.textContent = 'DOCUMENTACIÓN RECIÉN ENTREGADA' + (n ? ` (${n})` : '');
+    }
+    function renderDocsEntregados() {
+        const c = document.getElementById('tab-docs-entregados'); if (!c) return;
+        const obras = filtrarPorPermisos(Object.values(mapDatasetToObras())).filter(o => docsFirmadosPendientes(o).length);
+        const dest = destinatariosDocumentacion(), tit = k => (DOCS_FIRMADOS.find(d => d.k === k) || {}).t || k;
+        c.innerHTML = `<div class="panel-box"><h2 style="margin-top:0;">Documentación recién entregada</h2>
+            <p style="font-size:0.8rem;color:var(--text-muted);">Documentos finales firmados subidos por técnicos o supervisores y pendientes de enviar a Ingeniería. Destinatarios: ${dest.length ? dest.map(m => escH(m.nombre)).join(', ') : '<b style="color:var(--bad);">ninguno (marque "Recepción documentación de técnicos" en Datos Maestros > Miembros de Ingeniería)</b>'}.</p>
+            ${obras.length ? `<div class="report-table-wrapper"><table class="report-table"><thead><tr><th>OT / Obra</th><th>Documentación firmada</th><th>Acción</th></tr></thead><tbody>${obras.map(o => `<tr>
+                <td><b>${o.id_ot}</b><br>${escH(o.direccion)}</td>
+                <td>${docsFirmadosPendientes(o).map(d => `<div style="font-size:0.8rem;margin-bottom:3px;"><b>${escH(d.nombre)}</b> <span style="color:var(--text-muted);">${escH(d.fecha)} · ${escH(d.usuario)}</span><br>Contiene: ${(d.incluye || []).map(tit).concat(d.otros ? [escH(d.otros)] : []).join(', ') || '-'}</div>`).join('')}</td>
+                <td><button class="action-btn" onclick="enviarDocumentacionIngenieria('${o.id_ot}')">Enviar a Ingeniería</button></td></tr>`).join('')}</tbody></table></div>` : '<p style="font-style:italic;color:var(--text-muted);">No hay documentación pendiente de enviar.</p>'}</div>`;
+    }
+    async function enviarDocumentacionIngenieria(id_ot) {
+        const dest = destinatariosDocumentacion();
+        if (!dest.length) { alert('No hay miembros de Ingeniería con "Recepción documentación de técnicos" marcado (Datos Maestros > Miembros de Ingeniería).'); return; }
+        const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
+        const docs = docsFirmadosPendientes(obra); if (!docs.length) return;
+        if (!confirm(`Se prepara un borrador para: ${dest.map(m => m.nombre).join(', ')}.\\n\\nLos documentos se compartirán por enlace (cualquiera con el enlace podrá abrirlos). ¿Continuar?`)) return;
+        const lineas = [], tit = k => (DOCS_FIRMADOS.find(d => d.k === k) || {}).t || k;
+        for (const d of docs) {
+            let ok = !!d.publico;
+            if (!ok) { try { const r = await driveFetch({ action: 'share', id_ot, file_id: d.file_id }, true); ok = r.ok; } catch (e) {} }
+            const cont = (d.incluye || []).map(tit).concat(d.otros ? [d.otros] : []).join(', ');
+            lineas.push(`- ${d.nombre} (${cont || 'documentación firmada'}) - subido por ${d.usuario} el ${d.fecha}: ` + (ok ? `https://drive.google.com/file/d/${d.file_id}/view` : '(enlace no disponible)'));
+        }
+        const r = renderPlantilla('documentacion_entregada', comunes(obra, { BLOQUE_DOCUMENTOS: lineas }));
+        descargarEml(dest.map(m => m.email).join(', '), r.asunto, r.html, r.texto);
+        const ids = new Set(docs.map(d => d.id)), ahora = ahoraPlan();
+        editarObraToma(id_ot, o => { (o.documentos_firmados || []).forEach(d => { if (ids.has(d.id)) { d.enviado = ahora; d.publico = true; } }); });
+        renderDocsEntregados(); actualizarInsigniaDocs();
     }
 
     window.onload = function() {
