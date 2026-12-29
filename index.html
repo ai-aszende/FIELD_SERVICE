@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.43.0</title>
+    <title>RMC Field Service - v3.44.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.43.0</span>
+        <span class="version-badge">Version del Software: v3.44.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -2962,48 +2962,14 @@
         if (sinEnlace) out.push(`(${sinEnlace} foto(s) sin enlace disponible; consúltelas en la aplicación)`);
         return out;
     }
-    async function construirMailIngenieria(obra) {
-        normalizarLineasToma(obra);
-        const oca = obra.origen === 'OCA', equipo = obra.numero_equipo || obra.equipo || '';
-        const asunto = `INGENIERÍA · Entrega Toma de datos · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'}`;
-        const mats = arr => (arr || []).map(m => `${m.cantidad} x ${m.nombre}`).join('; ');
-        const lineas = (obra.lineas_toma || []).map(l => {
-            if (!oca) return `- ${l.texto}: ${mats(l.materiales) || '(sin materiales)'}`;
-            const arts = (l.articulos || []).map(a => `    · ${a.nombre}: ${mats(a.materiales) || '(sin materiales)'}`);
-            if (!arts.length && !(l.materiales || []).length) arts.push('    · (sin artículo definido)');
-            if ((l.materiales || []).length) arts.push(`    · (sin artículo): ${mats(l.materiales)}`);
-            return `- ${l.texto}\n${arts.join('\n')}`;
-        });
-        const tareas = (obra.tareas_valoradas || []).map(t => `- ${t.descripcion}`);
-        const docs = await lineasEnlacesDrive(obra, [['toma_datos', 'Toma de datos / ficha técnica'], ['inspeccion_periodica', 'Inspección periódica']]);
-        const fotos = lineasFotosMateriales(obra);
-        const coment = String(obra.comentarios_coordinacion || '').trim();
-        const cuerpo = [
-            'Buenos días,', '',
-            'Adjuntamos toma de datos para proceder al estudio y encargo de todos los materiales de la OT.',
-            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`,
-            `Dirección: ${obra.direccion}`,
-            `Origen: ${oca ? 'OCA (2ª inspección)' : 'Venta'}`,
-            ...(obra.fecha_segunda_inspeccion ? [`Fecha 2ª inspección: ${fechaES(obra.fecha_segunda_inspeccion)}`] : []),
-            ...(obra.fecha_compromiso ? [`Fecha compromiso: ${fechaES(obra.fecha_compromiso)}`] : []),
-            '', oca ? 'DEFECTO → ARTÍCULO → MATERIALES' : 'ARTÍCULO → MATERIALES',
-            ...(lineas.length ? lineas : ['(Sin líneas de toma de datos)']),
-            '', 'TAREAS VALORADAS', ...(tareas.length ? tareas : ['(Sin tareas valoradas)']),
-            ...(docs.length ? ['', 'DOCUMENTOS (Drive)', ...docs] : []),
-            ...(fotos.length ? ['', 'FOTOS DE LOS MATERIALES (Drive)', ...fotos] : []),
-            ...(coment ? ['', 'COMENTARIOS DE COORDINACIÓN', coment] : []),
-            '', 'Un saludo,', 'RMC Field Service'
-        ].join('\n');
-        return { asunto, cuerpo };
-    }
     async function abrirMailIngenieria(obra) {
         const emails = (maestros.ingenieria || []).map(m => m.email).filter(Boolean);
         if (!emails.length) {
             alert(`La OT ${obra.id_ot} ha pasado a INGENIERIA, pero no hay miembros de Ingenieria dados de alta.\\n\\nAnadalos en Datos Maestros > Miembros de Ingenieria.`);
             return;
         }
-        const { asunto, cuerpo } = await construirMailIngenieria(obra);
-        setTimeout(() => { window.location.href = `mailto:${emails.join(',')}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`; }, 300);
+        const { asunto, html, texto } = await construirMailIngenieria(obra);
+        setTimeout(() => descargarEml(emails.join(', '), asunto, html, texto), 300);
     }
 
     // Fase destino al avanzar (dir=1) o retroceder (dir=-1) respecto a la actual; null si no hay.
@@ -4861,29 +4827,6 @@
     }
 
     // Correos 10 y 11 unificados: notificacion de inicio de obra / cambio de fecha planificada al cliente (trato formal)
-    function construirMailInicioObra(obra, esCambio, cambioIni, cambioFin) {
-        const equipo = obra.numero_equipo || obra.equipo || '';
-        const asunto = (esCambio ? 'CAMBIO DE FECHA · ' : '') + `NOTIFICACIÓN INICIO DE OBRA · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${equipo || 'Sin número'}`;
-        const tipos = obra.descripcion_trabajo ? obra.descripcion_trabajo.split('|').filter(x => x) : [];
-        const tiposLineas = tipos.length ? tipos.map(n => { const m = tiposReforma.find(t => t.nombre === n); const d = m && m.descripcion ? m.descripcion : ''; return d ? `- ${n}: ${d}` : `- ${n}`; }) : ['No especificado'];
-        // La fecha fin comunicada lleva un dia laborable de margen sobre la planificada internamente
-        const finInformada = sumarDiasLaborables(obra.fecha_fin, 1);
-        const cambio = esCambio ? [
-            'AVISO: CAMBIO DE FECHA PLANIFICADA',
-            ...(cambioIni ? [`Fecha de inicio: informada anteriormente el ${fechaES(obra.notificacion_inicio_fecha_planificada)}, ahora pasa a ${fechaES(obra.fecha_inicio)}.`] : []),
-            ...(cambioFin ? [`Fecha de fin: informada anteriormente el ${fechaES(sumarDiasLaborables(obra.notificacion_fin_fecha_planificada, 1))}, ahora pasa a ${fechaES(finInformada)}.`] : []), ''
-        ] : [];
-        const cuerpo = [
-            'Buenos días,', '', 'Les informamos de la planificación prevista para la siguiente obra:', '',
-            `OT: ${obra.id_ot} /Equipo:${equipo || 'Sin número'}`, `Dirección: ${obra.direccion}`, '',
-            ...cambio,
-            tipos.length > 1 ? 'TIPOS DE REFORMA' : 'TIPO DE REFORMA', ...tiposLineas, '',
-            `FECHA INICIO: ${fechaES(obra.fecha_inicio)}`, `FECHA FIN PREVISTA: ${fechaES(finInformada)}`, '',
-            'Las fechas indicadas corresponden a una planificación y podrían sufrir modificaciones por causas ajenas a nuestra organización o de fuerza mayor. En caso de producirse cualquier variación, les mantendremos informados con la mayor antelación posible.', '',
-            'Quedamos a su disposición para cualquier duda.', '', 'Un saludo,', 'RMC Field Service'
-        ].join('\n');
-        return { asunto, cuerpo };
-    }
     function notificarInicioObra(id_ot, forzarMailto = false, cidPlan = null) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -4919,13 +4862,13 @@
         const cambioFechaFin = huboNotificacionPrevia && obra.notificacion_fin_fecha_planificada && obra.notificacion_fin_fecha_planificada !== obra.fecha_fin;
         const esCambioDeFecha = cambioFechaInicio || cambioFechaFin;
 
-        const { asunto, cuerpo } = construirMailInicioObra(obra, esCambioDeFecha, cambioFechaInicio, cambioFechaFin);
+        const { asunto, html, texto } = construirMailInicioObra(obra, esCambioDeFecha, cambioFechaInicio, cambioFechaFin);
         
         if(forzarMailto) {
             // Mejora: se abre el cliente de correo lo antes posible, dentro del mismo gesto de
             // usuario, ANTES de guardar en localStorage y volver a renderizar la tabla; hacerlo
             // despues podia hacer que el navegador bloqueara la apertura del mailto.
-            abrirClienteCorreo(emailDestino, asunto, cuerpo);
+            descargarEml(emailDestino, asunto, html, texto);
 
             if (emailNuevoAGuardar) obra.email_coordinacion = emailNuevoAGuardar;
             obra.notificacion_inicio_realizada = true;
@@ -5772,10 +5715,9 @@
             return;
         }
 
-        const asunto = `RECLAMACIÓN DOCUMENTACIÓN DE CIERRE - OT: ${id_ot}${getEquipoSuffix(obra)}`;
-        const cuerpo = `Estimado/a ${obra.id_tecnico || obra.id_autonomo || 'operario'},\n\nLe recordamos que la obra con los siguientes datos requiere la documentación de cierre firmada:\n\nOT: ${id_ot}\nDirección: ${obra.direccion}\nFecha Fin Planificada: ${obra.fecha_fin || 'Sin fecha'}\n\nPor favor, envíe la documentación correspondiente a la mayor brevedad posible.\n\nAtentamente,\nRMC Field Service Field Service`;
+        const { asunto, html, texto } = construirMailDocCierre(obra);
 
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        descargarEml(emailDestino, asunto, html, texto);
     }
 
     function forzarFirmaDocumentalDirecta(id_ot) {
@@ -6808,18 +6750,6 @@
         };
     }
     // Correos 6 (variante A: al departamento que gestiona el pedido formal) y 7 (variante B: al propio autonomo). Trato formal.
-    async function construirMailPedidoAutonomo(obra, tv, variante) {
-        const bl = await bloquesPedidoOperario(obra, tv), aut = obra.id_autonomo || 'Autónomo no asignado';
-        const asunto = `PEDIDO AUTÓNOMO · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${bl.equipo || 'Sin número'}` + (variante === 'A' ? ` · ${aut}` : '');
-        const cuerpo = [
-            variante === 'A' ? 'Buenos días,' : `Buenos días ${aut},`, '',
-            variante === 'A' ? `Les solicitamos que gestionen el pedido formal a ${aut} para la siguiente obra:` : 'Les asignamos la siguiente obra:', '',
-            ...bl.datos, '', 'TAREAS VALORADAS', ...bl.tareas, '', `IMPORTE TOTAL DE LOS TRABAJOS: ${bl.importe}`, ...bl.docs, '',
-            ...(variante === 'B' ? ['Les agradeceremos que nos confirmen su disponibilidad.', ''] : []),
-            'Un saludo,', 'RMC Field Service'
-        ].join('\n');
-        return { asunto, cuerpo };
-    }
     async function enviarPedidoAutonomo(id_ot, tvId, variante) {
         const obra = mapDatasetToObras()[id_ot]; if (!obra) return;
         const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId); if (!tv) { alert('Trabajo valorado no encontrado.'); return; }
@@ -6833,10 +6763,10 @@
             destino = aut && aut.email ? aut.email : '';
             if (!destino) { alert('No hay email de autonomo disponible.'); return; }
         }
-        const { asunto, cuerpo } = await construirMailPedidoAutonomo(obra, tv, variante);
+        const { asunto, html, texto } = await construirMailPedidoAutonomo(obra, tv, variante);
         const m = document.getElementById('modal-pedido-autonomo'); if (m) m.remove();
         marcarTVLanzado(id_ot, tvId, 'autonomo');
-        window.location.href = `mailto:${destino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        descargarEml(destino, asunto, html, texto);
     }
     function mostrarModalPedidoAutonomo(id_ot, tvId) {
         const obra = mapDatasetToObras()[id_ot];
@@ -6897,18 +6827,6 @@
     }
 
     // Correo 8: asignacion fuera de horario al tecnico propio (trato cercano)
-    async function construirMailFH(obra, tv) {
-        const bl = await bloquesPedidoOperario(obra, tv), tec = obra.id_tecnico || '';
-        const horas = (tv.horas !== undefined && tv.horas !== null && tv.horas !== '') ? `HORAS ESTIMADAS: ${tv.horas} h` : '';
-        const asunto = `FUERA DE HORARIO · OT ${obra.id_ot} / ${obra.direccion} / Equipo: ${bl.equipo || 'Sin número'}`;
-        const cuerpo = [
-            `Buenos días ${tec},`, '', 'Te asignamos la siguiente obra fuera de horario:', '',
-            ...bl.datos, '', 'TAREAS VALORADAS', ...bl.tareas, '',
-            ...(horas ? [horas] : []), `IMPORTE: ${bl.importe}`, ...bl.docs, '',
-            'Por favor, confírmanos tu disponibilidad.', '', 'Gracias,', 'RMC Field Service'
-        ].join('\n');
-        return { asunto, cuerpo };
-    }
     async function asignarFueraHoras(id_ot, tvId) {
         const oasMap = mapDatasetToObras();
         const obra = oasMap[id_ot];
@@ -6923,9 +6841,9 @@
         if (!emailDestino) { alert(`El tecnico "${obra.id_tecnico}" no tiene correo informado. Anadalo en Datos Maestros > Gestion de Personal.`); return; }
         const tv = (obra.trabajos_valorados || []).find(x => x.id === tvId);
         if(!tv) { alert('Trabajo valorado no encontrado.'); return; }
-        const { asunto, cuerpo } = await construirMailFH(obra, tv);
+        const { asunto, html, texto } = await construirMailFH(obra, tv);
         marcarTVLanzado(id_ot, tvId, 'fh');
-        window.location.href = `mailto:${emailDestino}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;
+        descargarEml(emailDestino, asunto, html, texto);
     }
 
     function toggleDocumentacionFirmada(id_ot, valorChecked) {
@@ -7516,7 +7434,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.43.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.44.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -8752,7 +8670,7 @@
             asunto: 'RECORDATORIO · TOMA DE DATOS PENDIENTE · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
             texto: 'Buenos días {{NOMBRE}},\n\nTe recordamos que sigue pendiente la toma de datos que te pedimos el {{FECHA_SOLICITUD}}.\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n{{FECHA_LIMITE}}\n\nEntra en la aplicación ({{ENLACE_APP}}), abre la OT en "Toma Datos", completa los materiales necesarios y marca "Toma de datos realizada".\n\nSi ya la has hecho, revisa que esté marcada como realizada. Si hay algún problema, avísanos.\n\nGracias,\nRMC Field Service' }
     };
-    PLANTILLAS_DEF.documentacion_entregada = { nombre: '7 · Documentación recién entregada (a Ingeniería)', campos: { BLOQUE_DOCUMENTOS: 'Lista de documentos firmados con enlace' },
+    PLANTILLAS_DEF.documentacion_entregada = { nombre: '11 · Documentación recién entregada (a Ingeniería)', campos: { BLOQUE_DOCUMENTOS: 'Lista de documentos firmados con enlace' },
         asunto: 'DOCUMENTACIÓN FINAL FIRMADA · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
         texto: 'Buenos días,\n\nSe ha entregado la documentación final firmada de la siguiente obra:\n\nOT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}\n\nDOCUMENTACIÓN FIRMADA\n{{BLOQUE_DOCUMENTOS}}\n\nUn saludo,\nRMC Field Service' };
     PLANTILLAS_DEF.pedido_ingenieria = Object.assign({}, PLANTILLAS_DEF.pedido_proveedor, { nombre: '4b · Pedido a Ingeniería (texto provisional: igual que proveedor)' });
@@ -8788,7 +8706,7 @@
     // Sustituye {{CAMPOS}}; las listas (arrays) ocupan varias lineas y las vacias desaparecen
     function renderPlantilla(id, ctx) {
         const t = plantillaActiva(id);
-        const val = (k, h) => { const v = ctx[k]; if (Array.isArray(v)) return h ? v.map(escH).join('<br>') : v.join('\n'); return h ? escH(v == null ? '' : v) : String(v == null ? '' : v); };
+        const val = (k, h) => { let v = ctx[k]; if (Array.isArray(v)) { v = v.flatMap(x => String(x).split('\n')); return h ? v.map(x => escH(x).replace(/^ +/, m => '&nbsp;'.repeat(m.length))).join('<br>') : v.join('\n'); } return h ? escH(v == null ? '' : v) : String(v == null ? '' : v); };
         const asunto = t.asunto.replace(/\{\{(\w+)\}\}/g, (_, k) => val(k, false)).replace(/\s*\n\s*/g, ' ');
         const html = limpiarHtml(t.html).replace(/\{\{(\w+)\}\}/g, (_, k) => val(k, true));
         const texto = htmlATexto(html);
@@ -8848,7 +8766,7 @@
         c.innerHTML = `<div class="panel-box"><h3>Plantillas de correo</h3>
             <p style="font-size:0.8rem;color:var(--text-muted);">Se entregan como borrador .eml para Outlook. Inserte campos con el desplegable; las listas y bloques los genera la aplicación. Los correos sin plantilla (1, 6-11) siguen enviándose como texto.</p>
             <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center;">
-              <select onchange="_plantillaSel=this.value;renderPlantillasTab()">${Object.keys(PLANTILLAS_DEF).map(k => `<option value="${k}"${k === _plantillaSel ? ' selected' : ''}>${escH(PLANTILLAS_DEF[k].nombre)}</option>`).join('')}</select>
+              <select onchange="_plantillaSel=this.value;renderPlantillasTab()">${Object.keys(PLANTILLAS_DEF).sort((x, y) => PLANTILLAS_DEF[x].nombre.localeCompare(PLANTILLAS_DEF[y].nombre, 'es', { numeric: true })).map(k => `<option value="${k}"${k === _plantillaSel ? ' selected' : ''}>${escH(PLANTILLAS_DEF[k].nombre)}</option>`).join('')}</select>
               <select onchange="insertarCampoPlantilla(this.value);this.value=''"><option value="">+ Insertar campo...</option>${Object.keys(campos).map(k => `<option value="{{${k}}}">${escH(campos[k])} — {{${k}}}</option>`).join('')}</select></div>
             <label style="font-size:0.75rem;font-weight:bold;">Asunto</label>
             <input type="text" id="plt-asunto" value="${escH(t.asunto)}" style="width:100%;margin-bottom:8px;" onfocus="_destinoCampo='asunto'">
@@ -8877,6 +8795,7 @@
     function restaurarPlantilla() { if (!confirm('¿Restaurar la plantilla original?')) return; if (maestros.plantillas) delete maestros.plantillas[_plantillaSel]; guardarDatosEnLocalStorage(); renderPlantillasTab(); }
     function previsualizarPlantilla() {
         const d = PLANTILLAS_DEF[_plantillaSel], ej = Object.assign(comunes({ id_ot: '123456789', numero_equipo: 'EQ-77', direccion: 'Calle Mayor 1, Barcelona' }, {}), { PROVEEDOR: 'Elevadores S.A.', FECHA_PEDIDO: '2026-12-10 09:15', NOMBRE: 'Antonio', ORIGEN: 'OCA (2ª inspección)', FECHA_LIMITE: 'Fecha límite: 20/01/2027 (35 días)', FECHA_SOLICITUD: '7/12/2026', QUE_RELLENAR: 'los artículos vendidos y sus materiales', BLOQUE_MATERIALES: ['- 3 x Plafón LED', '- 10 x Cable'], BLOQUE_FOTOS: ['FOTOS DE LOS MATERIALES (Drive)', '- Plafón LED - foto 1: https://drive.google.com/...'], BLOQUE_ENTREGA: ['LUGAR DE ENTREGA DEL MATERIAL', 'DELEGACIÓN TARRAGONA', 'Dirección: Calle Ejemplo 1, 43001 Tarragona', 'Teléfono: 977 000 000', 'Observaciones: Recepción de 8 a 14 h'], BLOQUE_PENDIENTE: ['- 3 x Plafón LED'], BLOQUE_RECIBIDO: ['- 10 x Cable'], BLOQUE_DOCUMENTOS: ['PARA CONSULTAR (Drive)', '- Ficha técnica: https://drive.google.com/...'] });
+        Object.assign(ej, EJEMPLOS_PLANTILLA);
         const t = { asunto: document.getElementById('plt-asunto').value, html: limpiarHtml(document.getElementById('plt-editor').innerHTML) };
         const guardada = (maestros.plantillas || {})[_plantillaSel]; (maestros.plantillas = maestros.plantillas || {})[_plantillaSel] = t;
         const r = renderPlantilla(_plantillaSel, ej);
@@ -9062,6 +8981,73 @@
         const l = cardSecAbiertas[id_ot] = cardSecAbiertas[id_ot] || [];
         const i = l.indexOf(sec); if (i >= 0) l.splice(i, 1); else l.push(sec);
         renderKanban();
+    }
+
+    // ---------- v3.44 Plantillas HTML para el resto de correos (1, 6, 7, 8, 9 y 10) ----------
+    const _T = (nombre, asunto, texto, campos) => ({ nombre, asunto, texto, campos: campos || {} });
+    const _DATOS_OBRA = 'OT: {{OT}} /Equipo:{{EQUIPO}}\nDirección: {{DIRECCION}}';
+    PLANTILLAS_DEF.ingenieria = _T('1 · Ingeniería: entrega de toma de datos', 'INGENIERÍA · Entrega Toma de datos · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
+        'Buenos días,\n\nAdjuntamos toma de datos para proceder al estudio y encargo de todos los materiales de la OT.\n' + _DATOS_OBRA + '\nOrigen: {{ORIGEN}}\n{{BLOQUE_FECHAS}}\n\n{{BLOQUE_DEFECTOS}}\n\n{{BLOQUE_TAREAS}}\n\n{{BLOQUE_DOCUMENTOS}}\n\n{{BLOQUE_FOTOS}}\n\n{{BLOQUE_COMENTARIOS}}\n\nUn saludo,\nRMC Field Service',
+        { ORIGEN: 'Origen (OCA / Venta)', BLOQUE_FECHAS: 'Fechas de 2ª inspección y compromiso', BLOQUE_DEFECTOS: 'Defecto → artículo → materiales', BLOQUE_TAREAS: 'Tareas valoradas', BLOQUE_DOCUMENTOS: 'Documentos de Drive', BLOQUE_FOTOS: 'Fotos de materiales', BLOQUE_COMENTARIOS: 'Comentarios de coordinación' });
+    const _CAMPOS_OP = { AUTONOMO: 'Nombre del autónomo', NOMBRE: 'Nombre del destinatario', FECHA_INICIO: 'Fecha de inicio', FECHA_FIN: 'Fecha de fin', BLOQUE_TAREAS: 'Tareas valoradas', IMPORTE: 'Importe', HORAS: 'Horas estimadas (solo FH)', BLOQUE_DOCUMENTOS: 'Documentos de información y de entrega' };
+    PLANTILLAS_DEF.pedido_autonomo_a = _T('6 · Pedido autónomo: al departamento que gestiona el pedido', 'PEDIDO AUTÓNOMO · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}} · {{AUTONOMO}}',
+        'Buenos días,\n\nLes solicitamos que gestionen el pedido formal a {{AUTONOMO}} para la siguiente obra:\n\n' + _DATOS_OBRA + '\nFecha inicio: {{FECHA_INICIO}}\nFecha fin: {{FECHA_FIN}}\n\n{{BLOQUE_TAREAS}}\n\nIMPORTE TOTAL DE LOS TRABAJOS: {{IMPORTE}}\n{{BLOQUE_DOCUMENTOS}}\n\nUn saludo,\nRMC Field Service', _CAMPOS_OP);
+    PLANTILLAS_DEF.pedido_autonomo_b = _T('7 · Pedido autónomo: al propio autónomo', 'PEDIDO AUTÓNOMO · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
+        'Buenos días {{AUTONOMO}},\n\nLes asignamos la siguiente obra:\n\n' + _DATOS_OBRA + '\nFecha inicio: {{FECHA_INICIO}}\nFecha fin: {{FECHA_FIN}}\n\n{{BLOQUE_TAREAS}}\n\nIMPORTE TOTAL DE LOS TRABAJOS: {{IMPORTE}}\n{{BLOQUE_DOCUMENTOS}}\n\nLes agradeceremos que nos confirmen su disponibilidad.\n\nUn saludo,\nRMC Field Service', _CAMPOS_OP);
+    PLANTILLAS_DEF.fh = _T('8 · FH: asignación fuera de horario (técnico propio)', 'FUERA DE HORARIO · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
+        'Buenos días {{NOMBRE}},\n\nTe asignamos la siguiente obra fuera de horario:\n\n' + _DATOS_OBRA + '\nFecha inicio: {{FECHA_INICIO}}\nFecha fin: {{FECHA_FIN}}\n\n{{BLOQUE_TAREAS}}\n\n{{HORAS}}\nIMPORTE: {{IMPORTE}}\n{{BLOQUE_DOCUMENTOS}}\n\nPor favor, confírmanos tu disponibilidad.\n\nGracias,\nRMC Field Service', _CAMPOS_OP);
+    PLANTILLAS_DEF.doc_cierre = _T('9 · Reclamar documentación de cierre (texto provisional)', 'RECORDATORIO · DOCUMENTACIÓN DE CIERRE PENDIENTE · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
+        'Buenos días {{NOMBRE}},\n\nTe recordamos que esta obra necesita la documentación de cierre firmada:\n\n' + _DATOS_OBRA + '\nFecha fin planificada: {{FECHA_FIN}}\n\n{{BLOQUE_FALTA}}\n\nSube los documentos firmados en la aplicación (Gestión Documental): {{ENLACE_APP}}\n\nSi ya la has entregado, avísanos.\n\nGracias,\nRMC Field Service',
+        { NOMBRE: 'Nombre del operario', FECHA_FIN: 'Fecha fin planificada', BLOQUE_FALTA: 'Documentos que faltan' });
+    PLANTILLAS_DEF.inicio_obra = _T('10 · Notificación de inicio de obra / cambio de fecha (cliente)', '{{PREFIJO_CAMBIO}}NOTIFICACIÓN INICIO DE OBRA · OT {{OT}} / {{DIRECCION}} / Equipo: {{EQUIPO}}',
+        'Buenos días,\n\nLes informamos de la planificación prevista para la siguiente obra:\n\n' + _DATOS_OBRA + '\n\n{{BLOQUE_CAMBIO}}\n\n{{TITULO_TIPOS}}\n{{BLOQUE_TIPOS}}\n\nFECHA INICIO: {{FECHA_INICIO}}\nFECHA FIN PREVISTA: {{FECHA_FIN}}\n\nLas fechas indicadas corresponden a una planificación y podrían sufrir modificaciones por causas ajenas a nuestra organización o de fuerza mayor. En caso de producirse cualquier variación, les mantendremos informados con la mayor antelación posible.\n\nQuedamos a su disposición para cualquier duda.\n\nUn saludo,\nRMC Field Service',
+        { PREFIJO_CAMBIO: 'Prefijo "CAMBIO DE FECHA · " (solo si cambia)', BLOQUE_CAMBIO: 'Aviso de cambio de fecha (solo si cambia)', TITULO_TIPOS: 'Título: tipo(s) de reforma', BLOQUE_TIPOS: 'Tipos de reforma', FECHA_INICIO: 'Fecha de inicio', FECHA_FIN: 'Fecha de fin prevista (con margen)' });
+    const EJEMPLOS_PLANTILLA = { AUTONOMO: 'Autónomo S.L.', FECHA_INICIO: '23/12/2026', FECHA_FIN: '24/12/2026', IMPORTE: '1.234,50 EUR', HORAS: 'HORAS ESTIMADAS: 10 h', PREFIJO_CAMBIO: 'CAMBIO DE FECHA · ', TITULO_TIPOS: 'TIPO DE REFORMA',
+        BLOQUE_FECHAS: ['Fecha 2ª inspección: 20/01/2027', 'Fecha compromiso: 15/02/2027'], BLOQUE_DEFECTOS: ['DEFECTO → ARTÍCULO → MATERIALES', '- Iluminación insuficiente', '    · Pack LED: 3 x Plafón LED'], BLOQUE_TAREAS: ['TAREAS VALORADAS', '- Montaje de puerta'],
+        BLOQUE_COMENTARIOS: ['COMENTARIOS DE COORDINACIÓN', 'Llamar antes de acudir.'], BLOQUE_FALTA: ['FALTA POR SUBIR', '- Acta de entrega y garantía firmada'], BLOQUE_TIPOS: ['- Modernización: Sustitución de cuadro'],
+        BLOQUE_CAMBIO: ['AVISO: CAMBIO DE FECHA PLANIFICADA', 'Fecha de inicio: informada anteriormente el 20/12/2026, ahora pasa a 23/12/2026.'], BLOQUE_DOCUMENTOS: ['', 'DOCUMENTOS DE INFORMACIÓN (Drive)', '- Ficha técnica: https://drive.google.com/...'] };
+    // ---- Constructores ----
+    async function construirMailIngenieria(obra) {
+        normalizarLineasToma(obra);
+        const oca = obra.origen === 'OCA', mats = arr => (arr || []).map(m => `${m.cantidad} x ${m.nombre}`).join('; ');
+        const lineas = (obra.lineas_toma || []).map(l => {
+            if (!oca) return `- ${l.texto}: ${mats(l.materiales) || '(sin materiales)'}`;
+            const arts = (l.articulos || []).map(a => `    · ${a.nombre}: ${mats(a.materiales) || '(sin materiales)'}`);
+            if (!arts.length && !(l.materiales || []).length) arts.push('    · (sin artículo definido)');
+            if ((l.materiales || []).length) arts.push(`    · (sin artículo): ${mats(l.materiales)}`);
+            return `- ${l.texto}\n${arts.join('\n')}`;
+        });
+        const tareas = (obra.tareas_valoradas || []).map(t => `- ${t.descripcion}`);
+        const docs = await lineasEnlacesDrive(obra, [['toma_datos', 'Toma de datos / ficha técnica'], ['inspeccion_periodica', 'Inspección periódica']]);
+        const fotos = lineasFotosMateriales(obra), coment = String(obra.comentarios_coordinacion || '').trim();
+        return renderPlantilla('ingenieria', comunes(obra, { ORIGEN: oca ? 'OCA (2ª inspección)' : 'Venta',
+            BLOQUE_FECHAS: [...(obra.fecha_segunda_inspeccion ? [`Fecha 2ª inspección: ${fechaES(obra.fecha_segunda_inspeccion)}`] : []), ...(obra.fecha_compromiso ? [`Fecha compromiso: ${fechaES(obra.fecha_compromiso)}`] : [])],
+            BLOQUE_DEFECTOS: [oca ? 'DEFECTO → ARTÍCULO → MATERIALES' : 'ARTÍCULO → MATERIALES', ...(lineas.length ? lineas : ['(Sin líneas de toma de datos)'])],
+            BLOQUE_TAREAS: ['TAREAS VALORADAS', ...(tareas.length ? tareas : ['(Sin tareas valoradas)'])],
+            BLOQUE_DOCUMENTOS: docs.length ? ['DOCUMENTOS (Drive)', ...docs] : [], BLOQUE_FOTOS: fotos.length ? ['FOTOS DE LOS MATERIALES (Drive)', ...fotos] : [], BLOQUE_COMENTARIOS: coment ? ['COMENTARIOS DE COORDINACIÓN', coment] : [] }));
+    }
+    async function construirMailPedidoAutonomo(obra, tv, variante) {
+        const bl = await bloquesPedidoOperario(obra, tv);
+        return renderPlantilla(variante === 'A' ? 'pedido_autonomo_a' : 'pedido_autonomo_b', comunes(obra, { AUTONOMO: obra.id_autonomo || 'Autónomo no asignado',
+            FECHA_INICIO: obra.fecha_inicio ? fechaES(obra.fecha_inicio) : 'Por definir', FECHA_FIN: obra.fecha_fin ? fechaES(obra.fecha_fin) : 'Por definir', BLOQUE_TAREAS: ['TAREAS VALORADAS', ...bl.tareas], IMPORTE: bl.importe, BLOQUE_DOCUMENTOS: bl.docs }));
+    }
+    async function construirMailFH(obra, tv) {
+        const bl = await bloquesPedidoOperario(obra, tv);
+        return renderPlantilla('fh', comunes(obra, { NOMBRE: obra.id_tecnico || '', FECHA_INICIO: obra.fecha_inicio ? fechaES(obra.fecha_inicio) : 'Por definir', FECHA_FIN: obra.fecha_fin ? fechaES(obra.fecha_fin) : 'Por definir',
+            BLOQUE_TAREAS: ['TAREAS VALORADAS', ...bl.tareas], HORAS: (tv.horas !== undefined && tv.horas !== null && tv.horas !== '') ? `HORAS ESTIMADAS: ${tv.horas} h` : '', IMPORTE: bl.importe, BLOQUE_DOCUMENTOS: bl.docs }));
+    }
+    function construirMailDocCierre(obra) {
+        const falta = documentosFinalesFaltantes(obra);
+        return renderPlantilla('doc_cierre', comunes(obra, { NOMBRE: obra.id_tecnico || obra.id_autonomo || 'operario', FECHA_FIN: obra.fecha_fin ? fechaES(obra.fecha_fin) : 'Sin fecha', BLOQUE_FALTA: falta.length ? ['FALTA POR SUBIR', ...falta.map(x => '- ' + x)] : [] }));
+    }
+    function construirMailInicioObra(obra, esCambio, cambioIni, cambioFin) {
+        const tipos = obra.descripcion_trabajo ? obra.descripcion_trabajo.split('|').filter(x => x) : [];
+        const tiposL = tipos.length ? tipos.map(n => { const m = tiposReforma.find(t => t.nombre === n); const d = m && m.descripcion ? m.descripcion : ''; return d ? `- ${n}: ${d}` : `- ${n}`; }) : ['No especificado'];
+        const finInf = sumarDiasLaborables(obra.fecha_fin, 1);   // un dia laborable de margen sobre la planificacion interna
+        const cambio = esCambio ? ['AVISO: CAMBIO DE FECHA PLANIFICADA',
+            ...(cambioIni ? [`Fecha de inicio: informada anteriormente el ${fechaES(obra.notificacion_inicio_fecha_planificada)}, ahora pasa a ${fechaES(obra.fecha_inicio)}.`] : []),
+            ...(cambioFin ? [`Fecha de fin: informada anteriormente el ${fechaES(sumarDiasLaborables(obra.notificacion_fin_fecha_planificada, 1))}, ahora pasa a ${fechaES(finInf)}.`] : [])] : [];
+        return renderPlantilla('inicio_obra', comunes(obra, { PREFIJO_CAMBIO: esCambio ? 'CAMBIO DE FECHA · ' : '', BLOQUE_CAMBIO: cambio, TITULO_TIPOS: tipos.length > 1 ? 'TIPOS DE REFORMA' : 'TIPO DE REFORMA', BLOQUE_TIPOS: tiposL, FECHA_INICIO: fechaES(obra.fecha_inicio), FECHA_FIN: fechaES(finInf) }));
     }
 
     window.onload = function() {
