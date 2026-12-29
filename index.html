@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>RMC Field Service - v3.42.0</title>
+    <title>RMC Field Service - v3.43.0</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
@@ -1476,7 +1476,7 @@
 <header>
     <div>
         <h1>RMC Field Service</h1>
-        <span class="version-badge">Version del Software: v3.42.0</span>
+        <span class="version-badge">Version del Software: v3.43.0</span>
     </div>
     <div class="header-actions">
 <div class="datos-menu" id="datos-menu" style="display:none;">
@@ -1546,7 +1546,7 @@
         <div id="filtro-obras-kanban-container"></div>
         <div class="flex-forms" style="margin-top:8px;">
             <div class="form-group"><label>Filtrar por Tipos de Reforma (cualquiera de los marcados)</label><div id="filter-reforma-container" style="position:relative; min-width:260px;"></div></div>
-            <div class="form-group"><label>Criterio / Tiempo de Ordenacion</label><select id="global-sort" onchange="renderKanban()"><option value="fecha_creacion">Fecha de Creacion</option><option value="fecha_segunda_inspeccion">Fecha 2da Inspeccion</option><option value="fecha_inicio">Fecha Inicio Planificado</option><option value="oca_menos_40">Faltan &lt; 40 dias para 2da Insp.</option></select></div>
+            <div class="form-group"><label>Criterio / Tiempo de Ordenacion</label><select id="global-sort" onchange="cambiarOrdenKanban()"><option value="fecha_creacion">Fecha de Creacion</option><option value="cercania">Cercania a mi posicion</option><option value="fecha_segunda_inspeccion">Fecha 2da Inspeccion</option><option value="fecha_inicio">Fecha Inicio Planificado</option><option value="oca_menos_40">Faltan &lt; 40 dias para 2da Insp.</option></select></div>
         </div>
     </div>
 
@@ -1625,6 +1625,8 @@
                 <th class="sortable-th" onclick="ordenarListaOTs('materiales')">Materiales recibidos<span id="lst-sort-materiales" class="sort-icon"></span></th>
                 <th class="sortable-th" onclick="ordenarListaOTs('id_autonomo')">Autonomo asignado<span id="lst-sort-id_autonomo" class="sort-icon"></span></th>
                 <th class="sortable-th" onclick="ordenarListaOTs('id_tecnico')">Tecnico propio asignado<span id="lst-sort-id_tecnico" class="sort-icon"></span></th>
+                <th>Geoposicion <button type="button" style="padding:1px 6px; font-size:0.65rem;" onclick="localizarListaOTs()" title="Buscar las coordenadas de las direcciones pendientes (OpenStreetMap)">Localizar</button></th>
+                <th class="sortable-th" onclick="ordenarListaOTs('distancia')" title="Distancia a su posicion actual">Distancia<span id="lst-sort-distancia" class="sort-icon"></span></th>
             </tr></thead>
             <tbody id="lista-ots-body"></tbody>
         </table>
@@ -1736,6 +1738,7 @@
                     <th class="sortable-th" onclick="ordenarTomasPendientes('fecha_compromiso')">Fecha Compromiso<span id="sort-icon-fecha_compromiso" class="sort-icon"></span></th>
                     <th>Tecnico asignado</th>
                     <th>Dias restantes</th>
+                    <th class="sortable-th" onclick="ordenarTomasPendientes('distancia')" title="Distancia a su posicion actual">Distancia<span id="sort-icon-distancia" class="sort-icon"></span></th>
                     <th>Acciones</th>
                 </tr>
             </thead>
@@ -3154,6 +3157,7 @@
     // Orden de la lista: clic en una cabecera ordena; otro clic invierte (ascendente / descendente).
     let listaOTsSort = { campo: 'id_ot', dir: 1 };
     function ordenarListaOTs(campo) {
+        if (campo === 'distancia' && (!POS_ACTUAL || pendientesGeo(obrasListaActuales()).length)) { prepararCercania(obrasListaActuales(), () => ordenarListaOTs('distancia')); return; }
         if (listaOTsSort.campo === campo) listaOTsSort.dir = -listaOTsSort.dir;
         else listaOTsSort = { campo, dir: 1 };
         renderListaOTs();
@@ -3217,6 +3221,7 @@
             switch (campo) {
                 case 'toma': return o.toma_datos_realizada ? 'SI' : 'NO';
                 case 'materiales': { const m = estadoMaterialesObra(o); return m === 'SIN' ? '' : m; }
+                case 'distancia': return claveDistancia(o);
                 default: return (o[campo] || '').toString();
             }
         };
@@ -3229,7 +3234,7 @@
             const c = va.localeCompare(vb, undefined, { numeric: true, sensitivity: 'base' });
             return c ? dir * c : porOt(a, b);
         });
-        ['id_ot', 'fecha_segunda_inspeccion', 'fecha_compromiso', 'toma', 'materiales', 'id_autonomo', 'id_tecnico'].forEach(c => {
+        ['id_ot', 'fecha_segunda_inspeccion', 'fecha_compromiso', 'toma', 'materiales', 'id_autonomo', 'id_tecnico', 'distancia'].forEach(c => {
             const ic = document.getElementById('lst-sort-' + c);
             if (ic) ic.innerText = c === campo ? (dir === 1 ? ' \u25B2' : ' \u25BC') : '';
         });
@@ -3238,7 +3243,7 @@
         if (contador) contador.innerText = `${lista.length} OTs mostradas (de ${totalNoFinalizadas} no finalizadas)`;
 
         if (lista.length === 0) {
-            body.innerHTML = `<tr><td colspan="7" style="text-align:center; font-style:italic; color:var(--text-muted);">No hay OTs no finalizadas que coincidan con los filtros.</td></tr>`;
+            body.innerHTML = `<tr><td colspan="9" style="text-align:center; font-style:italic; color:var(--text-muted);">No hay OTs no finalizadas que coincidan con los filtros.</td></tr>`;
             return;
         }
         body.innerHTML = lista.map(o => {
@@ -3253,6 +3258,7 @@
                 <td style="text-align:center;"><span class="lst-badge" style="background:${matColor};">${mat === 'SIN' ? '-' : mat}</span></td>
                 <td>${o.id_autonomo ? `<b>${o.id_autonomo}</b>` : '-'}</td>
                 <td>${o.id_tecnico ? `<b>${o.id_tecnico}</b>` : '-'}</td>
+                <td>${geoCeldaHtml(o)}</td><td>${distTxt(o)}</td>
             </tr>`;
         }).join('');
     }
@@ -4614,6 +4620,7 @@
     let tomasPendientesSort = { campo: null, asc: true };
 
     function ordenarTomasPendientes(campo) {
+        if (campo === 'distancia' && (!POS_ACTUAL || pendientesGeo(obrasTomasActuales()).length)) { prepararCercania(obrasTomasActuales(), () => ordenarTomasPendientes('distancia')); return; }
         if (tomasPendientesSort.campo === campo) {
             tomasPendientesSort.asc = !tomasPendientesSort.asc;
         } else {
@@ -4668,15 +4675,15 @@
         if (tomasPendientesSort.campo) {
             const campo = tomasPendientesSort.campo;
             lista.sort((a, b) => {
-                const valA = (a[campo] || '').toString();
-                const valB = (b[campo] || '').toString();
+                const valA = campo === 'distancia' ? (claveDistancia(a) || '99999999') : (a[campo] || '').toString();
+                const valB = campo === 'distancia' ? (claveDistancia(b) || '99999999') : (b[campo] || '').toString();
                 const cmp = valA.localeCompare(valB, 'es', { numeric: true, sensitivity: 'base' });
                 return tomasPendientesSort.asc ? cmp : -cmp;
             });
         }
 
         // Actualizar los iconos de ordenacion de las cabeceras
-        ['id_ot', 'direccion', 'toma_datos_destinatario', 'toma_datos_fecha_solicitud', 'fecha_segunda_inspeccion', 'fecha_compromiso'].forEach(campo => {
+        ['id_ot', 'direccion', 'toma_datos_destinatario', 'toma_datos_fecha_solicitud', 'fecha_segunda_inspeccion', 'fecha_compromiso', 'distancia'].forEach(campo => {
             const icono = document.getElementById('sort-icon-' + campo);
             if (!icono) return;
             if (tomasPendientesSort.campo === campo) {
@@ -4687,7 +4694,7 @@
         });
 
         if(lista.length === 0) {
-            container.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:var(--text-muted);">No hay tomas de datos pendientes de realizar.</td></tr>';
+            container.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:20px; color:var(--text-muted);">No hay tomas de datos pendientes de realizar.</td></tr>';
             return;
         }
 
@@ -4702,6 +4709,7 @@
                 <td><span style="color:var(--bad); font-weight:bold;">${o.fecha_compromiso || '-'}</span></td>
                 <td>${escH(o.id_tecnico || o.id_autonomo || 'Sin asignar')}</td>
                 <td>${diasRestantesHtml(o)}</td>
+                <td>${distTxt(o)}</td>
                 <td>
                     <div style="display:flex; gap:5px;">
                         <button class="action-btn" style="padding:4px 8px; font-size:0.7rem; background:#e74c3c; margin:0;" onclick="reclamarTomaDatos('${o.id_ot}')">Reclamar</button>
@@ -5025,6 +5033,8 @@
                 if(!b.fecha_inicio) return sortDirection * -1;
                 return sortDirection * (new Date(a.fecha_inicio) - new Date(b.fecha_inicio));
             });
+        } else if (sortVal === 'cercania') {
+            filtradas.sort((a, b) => { const da = distanciaObra(a), db = distanciaObra(b); if (da == null && db == null) return 0; if (da == null) return 1; if (db == null) return -1; return sortDirection * (da - db); });
         } else if(sortVal === 'oca_menos_40') {
             const hoy = new Date();
             filtradas = filtradas.filter(a => {
@@ -5138,7 +5148,12 @@
             } else if (nivel === 1) {
                 const visibles = FOLD_SECCIONES_FASE[estado] || FOLD_SECCIONES_BASE;
                 card.querySelectorAll('.card-details .card-section').forEach(sec => {
-                    if (!visibles.includes(sec.dataset.sec)) sec.classList.add('fold-hidden');
+                    if (visibles.includes(sec.dataset.sec)) return;
+                    const t = sec.querySelector('.section-title');
+                    if (!t) { sec.classList.add('fold-hidden'); return; }
+                    const abierto = (cardSecAbiertas[obra.id_ot] || []).includes(sec.dataset.sec);
+                    [...sec.children].forEach(ch => { if (ch !== t && !abierto) ch.style.display = 'none'; });
+                    t.insertAdjacentHTML('beforeend', ` <button type="button" style="padding:1px 7px; font-size:0.65rem; margin-left:6px;" onclick="toggleSeccionFase('${obra.id_ot}','${sec.dataset.sec}')">${abierto ? '&minus; Plegar' : '+ Desplegar'}</button>`);
                 });
             }
             holder.appendChild(card);
@@ -7501,7 +7516,7 @@
         if (!esAdminDatos()) { avisoSoloAdmin(); return false; }
         // La parte de la aplicacion se captura AHORA (antes de cualquier espera), para que una copia previa a restaurar refleje el estado anterior.
         const fullExport = {
-            metadata: { software: "RMC", version: "3.42.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
+            metadata: { software: "RMC", version: "3.43.0", export_date: new Date().toISOString(), modo: USE_SUPABASE ? "supabase" : "local" },
             maestros: maestros,
             tiposReforma: tiposReforma,
             delegaciones: delegaciones,
@@ -8976,6 +8991,77 @@
         const ids = new Set(docs.map(d => d.id)), ahora = ahoraPlan();
         editarObraToma(id_ot, o => { (o.documentos_firmados || []).forEach(d => { if (ids.has(d.id)) { d.enviado = ahora; d.publico = true; } }); });
         renderDocsEntregados(); actualizarInsigniaDocs();
+    }
+
+    // ---------- v3.43 Geoposicion de las direcciones (OpenStreetMap / Nominatim) y orden por cercania ----------
+    // Las coordenadas se guardan solo en este navegador (cache local). La posicion del usuario no se envia a ningun sitio.
+    const GEO_CACHE_KEY = 'rmc_geo_cache';
+    let GEO_CACHE = (() => { try { return JSON.parse(localStorage.getItem(GEO_CACHE_KEY) || '{}'); } catch (e) { return {}; } })();
+    let POS_ACTUAL = null, GEO_OCUPADO = false;
+    const claveGeo = d => String(d || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const geoDe = o => GEO_CACHE[claveGeo(o.direccion)] || null;
+    function guardarGeoCache() { try { localStorage.setItem(GEO_CACHE_KEY, JSON.stringify(GEO_CACHE)); } catch (e) {} }
+    function kmEntre(a, b) {
+        const r = Math.PI / 180, dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+        const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+        return 6371 * 2 * Math.asin(Math.sqrt(h));
+    }
+    function distanciaObra(o) { const g = geoDe(o); return (POS_ACTUAL && g && !g.fallo) ? kmEntre(POS_ACTUAL, g) : null; }
+    const distTxt = o => { const d = distanciaObra(o); return d == null ? '-' : d.toFixed(1).replace('.', ',') + ' km'; };
+    const claveDistancia = o => { const d = distanciaObra(o); return d == null ? '' : String(Math.round(d * 10)).padStart(8, '0'); };
+    function geoCeldaHtml(o) {
+        const g = geoDe(o);
+        if (g && !g.fallo) return `<a href="https://www.openstreetmap.org/?mlat=${g.lat}&mlon=${g.lng}#map=17/${g.lat}/${g.lng}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Abrir en OpenStreetMap">&#128205; ${g.lat.toFixed(5)}, ${g.lng.toFixed(5)}</a>`;
+        return g && g.fallo ? '<span title="No se encontro la direccion; revise como esta escrita">No encontrada</span>' : '<span style="color:var(--text-muted);">&mdash;</span>';
+    }
+    const pendientesGeo = (obras, reintentar) => [...new Set(obras.filter(o => o.direccion && (!GEO_CACHE[claveGeo(o.direccion)] || (reintentar && GEO_CACHE[claveGeo(o.direccion)].fallo))).map(o => o.direccion))];
+    async function geocodificarDireccion(dir) {
+        try {
+            const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=es&accept-language=es&q=' + encodeURIComponent(dir));
+            if (!r.ok) return null;                       // error del servicio: no se guarda, se reintentara
+            const j = await r.json();
+            return j.length ? { lat: parseFloat(j[0].lat), lng: parseFloat(j[0].lon) } : { fallo: true };
+        } catch (e) { return null; }
+    }
+    // Una consulta por segundo como maximo (norma de uso de Nominatim)
+    async function localizarPendientes(obras, reintentar) {
+        if (GEO_OCUPADO) return; GEO_OCUPADO = true;
+        try {
+            const pend = pendientesGeo(obras, reintentar);
+            for (let i = 0; i < pend.length; i++) {
+                avisoSync(`Localizando direcciones ${i + 1} de ${pend.length}...`);
+                const r = await geocodificarDireccion(pend[i]);
+                if (r === null) { avisoSync('El servicio de mapas no responde; se reintentara mas tarde.'); break; }
+                GEO_CACHE[claveGeo(pend[i])] = r; guardarGeoCache();
+                if (i < pend.length - 1) await new Promise(res => setTimeout(res, 1100));
+            }
+        } finally { GEO_OCUPADO = false; }
+    }
+    function obtenerPosicion() {
+        return new Promise((ok, ko) => {
+            if (!navigator.geolocation) { ko(new Error('Su navegador no permite obtener la posicion')); return; }
+            navigator.geolocation.getCurrentPosition(p => { POS_ACTUAL = { lat: p.coords.latitude, lng: p.coords.longitude }; ok(POS_ACTUAL); }, e => ko(new Error(e.message || 'permiso denegado')), { timeout: 15000, maximumAge: 300000 });
+        });
+    }
+    async function prepararCercania(obras, despues) {
+        try { await obtenerPosicion(); } catch (e) { alert('No se pudo obtener su posicion actual: ' + e.message + '\\nPermita el acceso a la ubicacion en el navegador.'); return; }
+        await localizarPendientes(obras, false);
+        despues();
+    }
+    const obrasListaActuales = () => filtrarPorPermisos(Object.values(mapDatasetToObras())).filter(o => o.estado_workflow !== 'FINALIZADO');
+    const obrasTomasActuales = () => filtrarPorPermisos(Object.values(mapDatasetToObras()).filter(o => o.estado_workflow !== 'FINALIZADO' && o.toma_datos_lanzada && !o.toma_datos_realizada));
+    async function localizarListaOTs() { await localizarPendientes(obrasListaActuales(), true); renderListaOTs(); }
+    function cambiarOrdenKanban() {
+        const v = (document.getElementById('global-sort') || {}).value;
+        if (v === 'cercania' && (!POS_ACTUAL || pendientesGeo(filtrarPorPermisos(Object.values(mapDatasetToObras()))).length)) { prepararCercania(filtrarPorPermisos(Object.values(mapDatasetToObras())), renderKanban); return; }
+        renderKanban();
+    }
+    // ---------- v3.43 Ficha plegada en "Solo fase": las demas fases muestran su titulo con boton para desplegarlas ----------
+    const cardSecAbiertas = {};
+    function toggleSeccionFase(id_ot, sec) {
+        const l = cardSecAbiertas[id_ot] = cardSecAbiertas[id_ot] || [];
+        const i = l.indexOf(sec); if (i >= 0) l.splice(i, 1); else l.push(sec);
+        renderKanban();
     }
 
     window.onload = function() {
